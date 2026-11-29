@@ -1,8 +1,9 @@
-import { BoardState } from './rules';
+import { BoardState, Difficulty, isDifficulty } from './rules';
 
 export interface DailyRecord {
   won: boolean;
   checksUsed: number;
+  maxChecks?: number;
 }
 
 export interface PlayerStats {
@@ -11,7 +12,7 @@ export interface PlayerStats {
   currentStreak: number;
   maxStreak: number;
   lastCompletedDateKey: string | null;
-  distribution: Record<number, number>; // checksUsed (1..10) -> count
+  distribution: Record<number, number>; // checksUsed -> count
   totalHintsUsed: number;
   dailyHistory: Record<string, DailyRecord>;
 }
@@ -22,17 +23,20 @@ export interface WeeklyCompletionPoint {
   completed: number;
   won: boolean;
   checksUsed: number | null;
+  maxChecks: number;
 }
 
 export interface SavedDailySession {
   dateKey: string;
   puzzleId: string;
+  difficulty?: Difficulty;
   board: BoardState;
   recordedInStats: boolean;
 }
 
 const STATS_KEY = 'chainwork_stats_v1';
 const DAILY_SESSION_KEY = 'chainwork_daily_v1';
+const DIFFICULTY_KEY = 'chainwork_difficulty_v1';
 const MUTE_KEY = 'chainwork_muted_v1';
 
 export const DEFAULT_STATS: PlayerStats = {
@@ -60,11 +64,20 @@ function previousDateKey(dateKey: string): string {
   return shiftDateKey(dateKey, -1);
 }
 
-const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const SHORT_WEEKDAYS: [string, string, string, string, string, string, string] = [
+  'Sun',
+  'Mon',
+  'Tue',
+  'Wed',
+  'Thu',
+  'Fri',
+  'Sat',
+];
 
 export function buildWeeklyCompletionSeries(
   stats: PlayerStats,
   endDateKey: string,
+  weekdaysShort: readonly string[] = SHORT_WEEKDAYS,
 ): WeeklyCompletionPoint[] {
   const points: WeeklyCompletionPoint[] = [];
   for (let offset = -6; offset <= 0; offset++) {
@@ -78,10 +91,11 @@ export function buildWeeklyCompletionSeries(
 
     points.push({
       dateKey: dk,
-      dayLabel: SHORT_WEEKDAYS[utcDay],
+      dayLabel: weekdaysShort[utcDay] ?? SHORT_WEEKDAYS[utcDay],
       completed,
       won: completed === 1,
       checksUsed: record ? record.checksUsed : null,
+      maxChecks: record?.maxChecks ?? 10,
     });
   }
   return points;
@@ -121,6 +135,7 @@ export function recordDailyOutcome(
   won: boolean,
   checksUsed: number,
   hintsUsed: number,
+  maxChecks = 10,
 ): PlayerStats {
   if (stats.lastCompletedDateKey === dateKey) {
     return stats;
@@ -140,7 +155,7 @@ export function recordDailyOutcome(
 
   const nextHistory: Record<string, DailyRecord> = {
     ...stats.dailyHistory,
-    [dateKey]: { won, checksUsed },
+    [dateKey]: { won, checksUsed, maxChecks },
   };
 
   const updated: PlayerStats = {
@@ -158,23 +173,66 @@ export function recordDailyOutcome(
   return updated;
 }
 
-export function loadDailySession(dateKey: string): SavedDailySession | null {
+function dailySessionStorageKey(lang: string, difficulty: Difficulty): string {
+  return `${DAILY_SESSION_KEY}:${lang}:${difficulty}`;
+}
+
+export function loadDailySession(
+  dateKey: string,
+  lang = 'en',
+  difficulty: Difficulty = 'normal',
+): SavedDailySession | null {
   try {
-    const raw = localStorage.getItem(DAILY_SESSION_KEY);
+    const raw =
+      localStorage.getItem(dailySessionStorageKey(lang, difficulty)) ??
+      (difficulty === 'normal' ? localStorage.getItem(`${DAILY_SESSION_KEY}:${lang}`) : null) ??
+      (lang === 'en' && difficulty === 'normal' ? localStorage.getItem(DAILY_SESSION_KEY) : null);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SavedDailySession;
     if (parsed.dateKey !== dateKey) return null;
-    return parsed;
+    if (parsed.difficulty && parsed.difficulty !== difficulty) return null;
+    return {
+      ...parsed,
+      difficulty,
+      board: {
+        ...parsed.board,
+        difficulty: parsed.board.difficulty ?? difficulty,
+      },
+    };
   } catch {
     return null;
   }
 }
 
-export function saveDailySession(session: SavedDailySession): void {
+export function saveDailySession(
+  session: SavedDailySession,
+  lang = 'en',
+  difficulty: Difficulty = 'normal',
+): void {
   try {
-    localStorage.setItem(DAILY_SESSION_KEY, JSON.stringify(session));
+    localStorage.setItem(
+      dailySessionStorageKey(lang, difficulty),
+      JSON.stringify({ ...session, difficulty }),
+    );
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+export function loadDifficulty(): Difficulty {
+  try {
+    const raw = localStorage.getItem(DIFFICULTY_KEY);
+    return isDifficulty(raw) ? raw : 'normal';
+  } catch {
+    return 'normal';
+  }
+}
+
+export function saveDifficulty(difficulty: Difficulty): void {
+  try {
+    localStorage.setItem(DIFFICULTY_KEY, difficulty);
+  } catch {
+    // Ignore
   }
 }
 

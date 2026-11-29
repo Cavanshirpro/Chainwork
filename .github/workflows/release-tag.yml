@@ -1,0 +1,98 @@
+name: Release on Tag
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-tag-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish release (${{ github.ref_name }})
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify tag and release metadata
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
+
+          tag = os.environ["TAG_NAME"]
+          if not re.fullmatch(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", tag):
+              raise SystemExit(f"Tag {tag!r} must match SemVer vMAJOR.MINOR.PATCH")
+
+          release = json.loads(Path("release/release.json").read_text(encoding="utf-8"))
+          if release["tag"] != tag:
+              raise SystemExit(f"Tag {tag!r} does not match release/release.json tag {release['tag']!r}")
+
+          subprocess.run(["python3", "tools/release.py", "metadata"], check=True)
+          PY
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: node --import tsx --test src/game/rules.test.ts src/game/i18n.test.ts
+      - run: bun run build
+
+      - name: Package and verify release artifacts
+        run: python3 tools/release.py build --sha "$GITHUB_SHA"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+
+          tag = os.environ["TAG_NAME"]
+          release = json.loads(Path("release/release.json").read_text(encoding="utf-8"))
+          title = release["title"]
+          prerelease = bool(release["prerelease"]) or tag.startswith("v0.")
+          notes_file = f"release/notes/{tag}.md"
+          assets = [
+              f"out/release-assets/Chainwork-{tag}-Web.zip",
+              f"out/release-assets/Chainwork-{tag}-Source.zip",
+              "out/release-assets/SHA256SUMS.txt",
+          ]
+
+          exists = subprocess.run(
+              ["gh", "release", "view", tag],
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL,
+          ).returncode == 0
+
+          if exists:
+              subprocess.run(["gh", "release", "upload", tag, *assets, "--clobber"], check=True)
+              edit_cmd = ["gh", "release", "edit", tag, "--title", title, "--notes-file", notes_file]
+              if prerelease:
+                  edit_cmd.append("--prerelease")
+              subprocess.run(edit_cmd, check=True)
+          else:
+              create_cmd = [
+                  "gh", "release", "create", tag, *assets,
+                  "--verify-tag",
+                  "--title", title,
+                  "--notes-file", notes_file,
+              ]
+              if prerelease:
+                  create_cmd.append("--prerelease")
+              subprocess.run(create_cmd, check=True)
+          PY

@@ -1,5 +1,7 @@
 import { isValidDictionaryWord } from '../data/dictionary';
 import { PuzzleDefinition } from '../data/puzzles';
+import { getTranslations } from '../i18n/translations';
+import { normalizeWord, splitUnits, SupportedLanguage } from '../i18n/types';
 
 export type TileFeedback = 'empty' | 'draft' | 'exact' | 'present' | 'absent' | 'hint' | 'anchor';
 
@@ -27,12 +29,31 @@ export interface RungState {
   acceptedWord: string | null;
 }
 
+export type Difficulty = 'easy' | 'normal' | 'hard';
+
+export interface DifficultyPreset {
+  id: Difficulty;
+  maxChecks: number;
+  startingRevealedCount: number;
+}
+
+export const DIFFICULTY_PRESETS: Record<Difficulty, DifficultyPreset> = {
+  easy: { id: 'easy', maxChecks: 12, startingRevealedCount: 2 },
+  normal: { id: 'normal', maxChecks: 10, startingRevealedCount: 1 },
+  hard: { id: 'hard', maxChecks: 7, startingRevealedCount: 0 },
+};
+
+export function isDifficulty(value: string | null | undefined): value is Difficulty {
+  return value === 'easy' || value === 'normal' || value === 'hard';
+}
+
 export interface BoardState {
   rungs: [RungState, RungState, RungState, RungState];
   activeRungIndex: number; // 0..3
   activeSlotIndex: number; // 0..3
   checksUsed: number;
   maxChecks: number;
+  difficulty: Difficulty;
   eliminatedRackLetters: string[];
   confirmedRackLetters: string[];
   outcome: 'playing' | 'won' | 'lost';
@@ -45,22 +66,26 @@ export interface BoardState {
   }>;
 }
 
-export const MAX_CHECKS = 10;
+export const MAX_CHECKS = DIFFICULTY_PRESETS.normal.maxChecks;
 
 export function hammingDistance(a: string, b: string): number {
-  if (a.length !== b.length) return Math.max(a.length, b.length);
+  const ua = splitUnits(a);
+  const ub = splitUnits(b);
+  if (ua.length !== ub.length) return Math.max(ua.length, ub.length);
   let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) diff++;
+  for (let i = 0; i < ua.length; i++) {
+    if (ua[i] !== ub[i]) diff++;
   }
   return diff;
 }
 
 export function changedLetterIndex(a: string, b: string): number | null {
-  if (a.length !== b.length) return null;
+  const ua = splitUnits(a);
+  const ub = splitUnits(b);
+  if (ua.length !== ub.length) return null;
   let found: number | null = null;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) {
+  for (let i = 0; i < ua.length; i++) {
+    if (ua[i] !== ub[i]) {
       if (found !== null) return null;
       found = i;
     }
@@ -68,9 +93,13 @@ export function changedLetterIndex(a: string, b: string): number | null {
   return found;
 }
 
-export function evaluateTiles(guess: string, target: string): TileFeedback[] {
-  const g = guess.toUpperCase().split('');
-  const t = target.toUpperCase().split('');
+export function evaluateTiles(
+  guess: string,
+  target: string,
+  lang: SupportedLanguage = 'en',
+): TileFeedback[] {
+  const g = splitUnits(normalizeWord(guess, lang));
+  const t = splitUnits(normalizeWord(target, lang));
   const result: TileFeedback[] = ['absent', 'absent', 'absent', 'absent'];
   const remainingTarget: Record<string, number> = {};
 
@@ -78,7 +107,7 @@ export function evaluateTiles(guess: string, target: string): TileFeedback[] {
   for (let i = 0; i < 4; i++) {
     if (g[i] === t[i]) {
       result[i] = 'exact';
-    } else {
+    } else if (t[i] !== undefined) {
       remainingTarget[t[i]] = (remainingTarget[t[i]] || 0) + 1;
     }
   }
@@ -87,7 +116,7 @@ export function evaluateTiles(guess: string, target: string): TileFeedback[] {
   for (let i = 0; i < 4; i++) {
     if (result[i] === 'exact') continue;
     const ch = g[i];
-    if (remainingTarget[ch] && remainingTarget[ch] > 0) {
+    if (ch !== undefined && remainingTarget[ch] && remainingTarget[ch] > 0) {
       result[i] = 'present';
       remainingTarget[ch]--;
     }
@@ -96,7 +125,11 @@ export function evaluateTiles(guess: string, target: string): TileFeedback[] {
   return result;
 }
 
-export function createInitialBoard(_puzzle: PuzzleDefinition): BoardState {
+export function createInitialBoard(
+  puzzle: PuzzleDefinition,
+  difficulty: Difficulty = 'normal',
+): BoardState {
+  const preset = DIFFICULTY_PRESETS[difficulty] ?? DIFFICULTY_PRESETS.normal;
   const emptyRung = (): RungState => ({
     letters: ['', '', '', ''],
     lockedIndices: [],
@@ -107,14 +140,44 @@ export function createInitialBoard(_puzzle: PuzzleDefinition): BoardState {
     acceptedWord: null,
   });
 
+  const rungs: [RungState, RungState, RungState, RungState] = [
+    emptyRung(),
+    emptyRung(),
+    emptyRung(),
+    emptyRung(),
+  ];
+  const confirmedSet = new Set<string>();
+
+  const revealStartingLetter = (rungIdx: number) => {
+    const canonical = puzzle.words[rungIdx + 1];
+    const prevWord = puzzle.words[rungIdx];
+    const units = splitUnits(canonical);
+    const slotIdx = changedLetterIndex(prevWord, canonical) ?? 0;
+    const ch = units[slotIdx];
+    if (!ch) return;
+    rungs[rungIdx].letters[slotIdx] = ch;
+    rungs[rungIdx].lockedIndices = [slotIdx];
+    confirmedSet.add(ch);
+  };
+
+  if (preset.startingRevealedCount === 1) {
+    revealStartingLetter(1);
+  } else if (preset.startingRevealedCount >= 2) {
+    revealStartingLetter(0);
+    revealStartingLetter(2);
+  }
+
+  const firstOpenSlot = [0, 1, 2, 3].find((i) => !rungs[0].lockedIndices.includes(i)) ?? 0;
+
   return {
-    rungs: [emptyRung(), emptyRung(), emptyRung(), emptyRung()],
+    rungs,
     activeRungIndex: 0,
-    activeSlotIndex: 0,
+    activeSlotIndex: firstOpenSlot,
     checksUsed: 0,
-    maxChecks: MAX_CHECKS,
+    maxChecks: preset.maxChecks,
+    difficulty: preset.id,
     eliminatedRackLetters: [],
-    confirmedRackLetters: [],
+    confirmedRackLetters: Array.from(confirmedSet),
     outcome: 'playing',
     winMode: null,
     shareRows: [],
@@ -132,14 +195,18 @@ export function getResolvedChainWord(board: BoardState, puzzle: PuzzleDefinition
   return rung.acceptedWord;
 }
 
-export function isChainComplete(board: BoardState, puzzle: PuzzleDefinition): {
+export function isChainComplete(
+  board: BoardState,
+  puzzle: PuzzleDefinition,
+  lang: SupportedLanguage = 'en',
+): {
   complete: boolean;
   mode: 'canonical' | 'alternate' | null;
 } {
   const chain: string[] = [puzzle.words[0]];
   for (let i = 0; i < 4; i++) {
     const w = board.rungs[i].acceptedWord;
-    if (!w || w.length !== 4 || !isValidDictionaryWord(w)) {
+    if (!w || splitUnits(w).length !== 4 || !isValidDictionaryWord(w, lang)) {
       return { complete: false, mode: null };
     }
     chain.push(w);
@@ -181,26 +248,30 @@ export function submitRungGuess(
   puzzle: PuzzleDefinition,
   rungIndex: number,
   rawWord?: string,
+  lang: SupportedLanguage = 'en',
 ): SubmissionResult {
+  const t = getTranslations(lang);
+
   if (board.outcome !== 'playing') {
-    return { valid: false, error: 'Puzzle already finished.', board, solvedRung: false, completedChain: false };
+    return { valid: false, error: t.messages.puzzleFinished, board, solvedRung: false, completedChain: false };
   }
 
   const rung = board.rungs[rungIndex];
   if (isRungLocked(rung)) {
-    return { valid: false, error: 'This rung is already locked.', board, solvedRung: false, completedChain: false };
+    return { valid: false, error: t.messages.rungAlreadyLocked, board, solvedRung: false, completedChain: false };
   }
 
-  const word = (rawWord ?? rung.letters.join('')).toUpperCase().trim();
-  if (!/^[A-Z]{4}$/.test(word)) {
-    return { valid: false, error: 'Fill all 4 letter tiles first.', board, solvedRung: false, completedChain: false };
+  const word = normalizeWord(rawWord ?? rung.letters.join(''), lang);
+  const wordUnits = splitUnits(word);
+  if (wordUnits.length !== 4 || wordUnits.some((u) => /\s/.test(u))) {
+    return { valid: false, error: t.messages.fillFourTiles, board, solvedRung: false, completedChain: false };
   }
 
-  for (const ch of word) {
+  for (const ch of wordUnits) {
     if (!puzzle.tileRack.includes(ch)) {
       return {
         valid: false,
-        error: `Letter "${ch}" is not in today's tile rack.`,
+        error: t.messages.letterNotInRack(ch),
         board,
         solvedRung: false,
         completedChain: false,
@@ -208,10 +279,10 @@ export function submitRungGuess(
     }
   }
 
-  if (!isValidDictionaryWord(word)) {
+  if (!isValidDictionaryWord(word, lang)) {
     return {
       valid: false,
-      error: `"${word}" is not in the word list.`,
+      error: t.messages.notInWordList(word),
       board,
       solvedRung: false,
       completedChain: false,
@@ -236,7 +307,7 @@ export function submitRungGuess(
   if (prevWord && hammingDistance(word, prevWord) !== 1) {
     return {
       valid: false,
-      error: `Must differ by 1 letter from ${prevWord}.`,
+      error: t.messages.mustDifferByOne(prevWord),
       board,
       solvedRung: false,
       completedChain: false,
@@ -246,7 +317,7 @@ export function submitRungGuess(
   if (nextWord && hammingDistance(word, nextWord) !== 1) {
     return {
       valid: false,
-      error: `Must differ by 1 letter from ${nextWord}.`,
+      error: t.messages.mustDifferByOne(nextWord),
       board,
       solvedRung: false,
       completedChain: false,
@@ -255,7 +326,7 @@ export function submitRungGuess(
 
   const canonicalTarget = puzzle.words[fullIdx];
   const isCanonicalMatch = word === canonicalTarget;
-  const feedback = evaluateTiles(word, canonicalTarget);
+  const feedback = evaluateTiles(word, canonicalTarget, lang);
 
   const nextRungs = board.rungs.map((r, idx) => {
     if (idx !== rungIndex) return r;
@@ -266,7 +337,7 @@ export function submitRungGuess(
     };
     return {
       ...r,
-      letters: word.split('') as [string, string, string, string],
+      letters: wordUnits as [string, string, string, string],
       status: isCanonicalMatch ? ('solved' as const) : ('bridged' as const),
       acceptedWord: word,
       guesses: [...r.guesses, guessEntry],
@@ -276,7 +347,7 @@ export function submitRungGuess(
   const confirmedSet = new Set(board.confirmedRackLetters);
   for (let i = 0; i < 4; i++) {
     if (feedback[i] === 'exact' || feedback[i] === 'present') {
-      confirmedSet.add(word[i]);
+      confirmedSet.add(wordUnits[i]);
     }
   }
 
@@ -295,7 +366,7 @@ export function submitRungGuess(
     ],
   };
 
-  const chainCheck = isChainComplete(updatedBoard, puzzle);
+  const chainCheck = isChainComplete(updatedBoard, puzzle, lang);
   if (chainCheck.complete) {
     // Lock all rungs cleanly on alternate completion too
     const finalizedRungs = updatedBoard.rungs.map((r) => ({
@@ -358,31 +429,35 @@ export function applyHintTier(
   board: BoardState,
   puzzle: PuzzleDefinition,
   targetRungIndex: number,
+  lang: SupportedLanguage = 'en',
 ): HintResult {
+  const t = getTranslations(lang);
+
   if (board.outcome !== 'playing') {
-    return { applied: false, tier: 0, board, message: 'Puzzle is already complete.' };
+    return { applied: false, tier: 0, board, message: t.messages.puzzleFinished };
   }
 
   let rungIndex = targetRungIndex;
   if (isRungLocked(board.rungs[rungIndex])) {
     rungIndex = findNextUnsolvedRung(board, rungIndex);
     if (isRungLocked(board.rungs[rungIndex])) {
-      return { applied: false, tier: 0, board, message: 'All rungs are already solved.' };
+      return { applied: false, tier: 0, board, message: t.messages.allRungsSolved };
     }
   }
 
   const rung = board.rungs[rungIndex];
   const nextTier = Math.min(3, rung.hintTier + 1) as HintTier;
   if (nextTier === rung.hintTier) {
-    return { applied: false, tier: rung.hintTier, board, message: 'All 3 hint tiers used on this rung.' };
+    return { applied: false, tier: rung.hintTier, board, message: t.messages.allHintsUsedOnRung };
   }
 
   const canonicalWord = puzzle.words[rungIndex + 1];
+  const canonicalUnits = splitUnits(canonicalWord);
   const prevCanonical = puzzle.words[rungIndex];
   const shiftIdx = changedLetterIndex(prevCanonical, canonicalWord) ?? 0;
 
   // All letters genuinely used in the canonical puzzle
-  const allCanonicalLetters = new Set(puzzle.words.join('').split(''));
+  const allCanonicalLetters = new Set(splitUnits(puzzle.words.join('')));
   const decoyLetters = puzzle.tileRack.filter(
     (ch) => !allCanonicalLetters.has(ch) && !board.eliminatedRackLetters.includes(ch),
   );
@@ -396,22 +471,22 @@ export function applyHintTier(
       applied: true,
       tier: 1,
       board: { ...board, rungs: nextRungs, activeRungIndex: rungIndex },
-      message: `Clue unlocked for Rung ${rungIndex + 1}.`,
+      message: t.messages.clueUnlocked(rungIndex + 1),
     };
   }
 
   if (nextTier === 2) {
     // Reveal the changed letter slot first if not already locked, else first unrevealed slot
     let revealIdx = shiftIdx;
-    if (rung.lockedIndices.includes(revealIdx) || rung.letters[revealIdx] === canonicalWord[revealIdx]) {
+    if (rung.lockedIndices.includes(revealIdx) || rung.letters[revealIdx] === canonicalUnits[revealIdx]) {
       const candidateIdx = [0, 1, 2, 3].find(
-        (i) => !rung.lockedIndices.includes(i) && rung.letters[i] !== canonicalWord[i],
+        (i) => !rung.lockedIndices.includes(i) && rung.letters[i] !== canonicalUnits[i],
       );
       revealIdx = candidateIdx ?? shiftIdx;
     }
 
     const updatedLetters = [...rung.letters] as [string, string, string, string];
-    updatedLetters[revealIdx] = canonicalWord[revealIdx];
+    updatedLetters[revealIdx] = canonicalUnits[revealIdx];
     const updatedLocked = Array.from(new Set([...rung.lockedIndices, revealIdx]));
     const newlyEliminated = decoyLetters.slice(0, 2);
 
@@ -438,9 +513,9 @@ export function applyHintTier(
         activeRungIndex: rungIndex,
         activeSlotIndex: firstUnlocked,
         eliminatedRackLetters: [...board.eliminatedRackLetters, ...newlyEliminated],
-        confirmedRackLetters: Array.from(new Set([...board.confirmedRackLetters, canonicalWord[revealIdx]])),
+        confirmedRackLetters: Array.from(new Set([...board.confirmedRackLetters, canonicalUnits[revealIdx]])),
       },
-      message: `Locked tile "${canonicalWord[revealIdx]}" in position ${revealIdx + 1}.`,
+      message: t.messages.lockedHintTile(canonicalUnits[revealIdx], revealIdx + 1),
     };
   }
 
@@ -451,7 +526,7 @@ export function applyHintTier(
           ...r,
           hintTier: 3 as HintTier,
           shiftIndex: shiftIdx,
-          letters: canonicalWord.split('') as [string, string, string, string],
+          letters: canonicalUnits as [string, string, string, string],
           lockedIndices: [0, 1, 2, 3],
           status: 'hint-solved' as const,
           acceptedWord: canonicalWord,
@@ -472,7 +547,7 @@ export function applyHintTier(
     ],
   };
 
-  const chainCheck = isChainComplete(updatedBoard, puzzle);
+  const chainCheck = isChainComplete(updatedBoard, puzzle, lang);
   if (chainCheck.complete) {
     return {
       applied: true,
@@ -482,7 +557,7 @@ export function applyHintTier(
         outcome: 'won',
         winMode: chainCheck.mode,
       },
-      message: `Rung ${rungIndex + 1} revealed — Chain complete!`,
+      message: t.messages.revealedRungComplete(rungIndex + 1),
     };
   }
 
@@ -495,7 +570,7 @@ export function applyHintTier(
       activeRungIndex: nextActive,
       activeSlotIndex: 0,
     },
-    message: `Revealed Rung ${rungIndex + 1}.`,
+    message: t.messages.revealedRung(rungIndex + 1),
   };
 }
 
@@ -512,7 +587,7 @@ export function tileFeedbackToEmoji(fb: TileFeedback): string {
     case 'hint':
       return '🟦';
     default:
-      return '⬜';
+      return '⬛';
   }
 }
 
@@ -526,12 +601,16 @@ export function generateShareText(params: {
   streak: number;
   hintsUsed: number;
   shareRows: BoardState['shareRows'];
+  lang?: SupportedLanguage;
+  difficulty?: Difficulty;
 }): string {
+  const t = getTranslations(params.lang ?? 'en');
   const scoreLabel = params.won ? `${params.checksUsed}/${params.maxChecks}` : `X/${params.maxChecks}`;
-  const header = `CHAINWORK #${params.puzzleNumber} · ${scoreLabel}`;
-  const sub = `${params.startWord} → ${params.goalWord} · Streak ${params.streak}`;
+  const diffSuffix = params.difficulty ? ` · ${t.difficulty[params.difficulty]}` : '';
+  const header = `${t.messages.shareTitle(params.puzzleNumber, scoreLabel)}${diffSuffix}`;
+  const sub = t.messages.shareSub(params.startWord, params.goalWord, params.streak);
   const grid = params.shareRows.map((row) => row.tiles.map(tileFeedbackToEmoji).join('')).join('\n');
-  const footer = params.hintsUsed === 0 ? 'Hints: None (Pure Solve)' : `Hints: ${params.hintsUsed} tier${params.hintsUsed === 1 ? '' : 's'} used`;
+  const footer = params.hintsUsed === 0 ? t.messages.shareHintsNone : t.messages.shareHintsUsed(params.hintsUsed);
 
   return [header, sub, '', grid, '', footer].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n');
 }

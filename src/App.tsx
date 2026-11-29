@@ -1,38 +1,83 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BarChart3, HelpCircle, Pause, Volume2, VolumeX } from 'lucide-react';
-import { getDailyPuzzle, getLocalDateKey, PUZZLES, PuzzleDefinition } from './data/puzzles';
+import {
+  getDailyPuzzle,
+  getLocalDateKey,
+  getPuzzlesForLanguage,
+  PuzzleDefinition,
+} from './data/puzzles';
 import {
   applyHintTier,
   BoardState,
   countTotalHintTiersUsed,
   createInitialBoard,
+  Difficulty,
   isRungLocked,
   submitRungGuess,
 } from './game/rules';
 import {
   loadDailySession,
+  loadDifficulty,
   loadMuted,
   loadStats,
   PlayerStats,
   recordDailyOutcome,
   saveDailySession,
+  saveDifficulty,
   saveMuted,
 } from './game/storage';
+import { getTranslations, loadLanguage, saveLanguage } from './i18n/translations';
+import { getLanguageMeta, normalizeChar, splitUnits, SupportedLanguage } from './i18n/types';
 import { soundEngine } from './utils/sound';
 import { haptics } from './utils/haptics';
 import { TitleScreen } from './components/TitleScreen';
 import { ChainBoard } from './components/ChainBoard';
 import { LogicLedger } from './components/LogicLedger';
 import { TileRack } from './components/TileRack';
+import { LanguageSwitcher } from './components/LanguageSwitcher';
 import { OutcomeModal, PauseModal, RulesModal, StatsModal } from './components/Modals';
 
 type ScreenState = 'title' | 'playing' | 'paused' | 'gameover';
 
+interface DailyStateSlice {
+  lang: SupportedLanguage;
+  difficulty: Difficulty;
+  board: BoardState;
+  recordedInStats: boolean;
+}
+
+function loadOrCreateDailySlice(
+  dateKey: string,
+  lang: SupportedLanguage,
+  difficulty: Difficulty,
+): DailyStateSlice {
+  const puzzle = getDailyPuzzle(dateKey, lang).puzzle;
+  const saved = loadDailySession(dateKey, lang, difficulty);
+  if (saved && saved.puzzleId === puzzle.id) {
+    return {
+      lang,
+      difficulty,
+      board: saved.board,
+      recordedInStats: saved.recordedInStats,
+    };
+  }
+  return {
+    lang,
+    difficulty,
+    board: createInitialBoard(puzzle, difficulty),
+    recordedInStats: false,
+  };
+}
+
 export default function App() {
   const dateKey = useMemo(() => getLocalDateKey(), []);
-  const daily = useMemo(() => getDailyPuzzle(dateKey), [dateKey]);
+  const [lang, setLang] = useState<SupportedLanguage>(() => loadLanguage());
+  const [difficulty, setDifficulty] = useState<Difficulty>(() => loadDifficulty());
+  const t = useMemo(() => getTranslations(lang), [lang]);
 
-  const initialSession = useMemo(() => loadDailySession(dateKey), [dateKey]);
+  const langPuzzles = useMemo(() => getPuzzlesForLanguage(lang), [lang]);
+  const daily = useMemo(() => getDailyPuzzle(dateKey, lang), [dateKey, lang]);
+
   const [stats, setStats] = useState<PlayerStats>(() => loadStats());
   const [muted, setMuted] = useState<boolean>(() => {
     const m = loadMuted();
@@ -41,13 +86,16 @@ export default function App() {
   });
 
   const [mode, setMode] = useState<'daily' | 'practice'>('daily');
-  const [practicePuzzleId, setPracticePuzzleId] = useState<string>(PUZZLES[1].id);
-
-  const [dailyBoard, setDailyBoard] = useState<BoardState>(() =>
-    initialSession ? initialSession.board : createInitialBoard(daily.puzzle),
+  const [practicePuzzleId, setPracticePuzzleId] = useState<string>(
+    () => (langPuzzles[1] ?? langPuzzles[0]).id,
   );
-  const [dailyRecorded, setDailyRecorded] = useState<boolean>(() => initialSession?.recordedInStats ?? false);
-  const [practiceBoard, setPracticeBoard] = useState<BoardState>(() => createInitialBoard(PUZZLES[1]));
+
+  const [dailyState, setDailyState] = useState<DailyStateSlice>(() =>
+    loadOrCreateDailySlice(dateKey, lang, difficulty),
+  );
+  const [practiceBoard, setPracticeBoard] = useState<BoardState>(() =>
+    createInitialBoard(langPuzzles[1] ?? langPuzzles[0], 'normal'),
+  );
 
   const [screen, setScreen] = useState<ScreenState>(() => {
     if (typeof window !== 'undefined') {
@@ -73,21 +121,31 @@ export default function App() {
 
   const activePuzzle: PuzzleDefinition = useMemo(() => {
     if (mode === 'daily') return daily.puzzle;
-    return PUZZLES.find((p) => p.id === practicePuzzleId) ?? PUZZLES[0];
-  }, [mode, daily.puzzle, practicePuzzleId]);
+    return langPuzzles.find((p) => p.id === practicePuzzleId) ?? langPuzzles[0];
+  }, [mode, daily.puzzle, langPuzzles, practicePuzzleId]);
 
+  const dailyBoard = dailyState.board;
+  const dailyRecorded = dailyState.recordedInStats;
   const activeBoard = mode === 'daily' ? dailyBoard : practiceBoard;
 
   const setActiveBoard = useCallback(
     (updater: (prev: BoardState) => BoardState) => {
       if (mode === 'daily') {
-        setDailyBoard(updater);
+        setDailyState((prev) => ({ ...prev, board: updater(prev.board) }));
       } else {
         setPracticeBoard(updater);
       }
     },
     [mode],
   );
+
+  // Sync HTML lang/dir attributes and persist selected language
+  useEffect(() => {
+    const meta = getLanguageMeta(lang);
+    document.documentElement.lang = meta.code;
+    document.documentElement.dir = meta.dir;
+    saveLanguage(lang);
+  }, [lang]);
 
   // Sync body[data-state] for state machine clarity & automated checks
   useEffect(() => {
@@ -102,30 +160,89 @@ export default function App() {
     document.body.dataset.state = bodyState;
   }, [screen, activeBoard.outcome]);
 
-  // Persist daily board progress automatically
+  // Persist daily board progress automatically for the matching language & difficulty
   useEffect(() => {
-    saveDailySession({
-      dateKey,
-      puzzleId: daily.puzzle.id,
-      board: dailyBoard,
-      recordedInStats: dailyRecorded,
-    });
-  }, [dateKey, daily.puzzle.id, dailyBoard, dailyRecorded]);
+    if (dailyState.lang !== lang || dailyState.difficulty !== difficulty) return;
+    saveDailySession(
+      {
+        dateKey,
+        puzzleId: daily.puzzle.id,
+        difficulty,
+        board: dailyState.board,
+        recordedInStats: dailyState.recordedInStats,
+      },
+      lang,
+      difficulty,
+    );
+  }, [dateKey, daily.puzzle.id, dailyState, lang, difficulty]);
 
   // Record daily stats once when daily game completes
   useEffect(() => {
-    if (mode === 'daily' && dailyBoard.outcome !== 'playing' && !dailyRecorded) {
+    if (
+      mode === 'daily' &&
+      dailyState.lang === lang &&
+      dailyState.difficulty === difficulty &&
+      dailyState.board.outcome !== 'playing' &&
+      !dailyState.recordedInStats
+    ) {
       const updated = recordDailyOutcome(
         stats,
         dateKey,
-        dailyBoard.outcome === 'won',
-        dailyBoard.checksUsed,
-        countTotalHintTiersUsed(dailyBoard),
+        dailyState.board.outcome === 'won',
+        dailyState.board.checksUsed,
+        countTotalHintTiersUsed(dailyState.board),
+        dailyState.board.maxChecks,
       );
       setStats(updated);
-      setDailyRecorded(true);
+      setDailyState((prev) =>
+        prev.lang === lang && prev.difficulty === difficulty
+          ? { ...prev, recordedInStats: true }
+          : prev,
+      );
     }
-  }, [mode, dailyBoard, dailyRecorded, stats, dateKey]);
+  }, [mode, dailyState, lang, difficulty, stats, dateKey]);
+
+  const handleChangeLanguage = useCallback(
+    (nextLang: SupportedLanguage) => {
+      if (nextLang === lang) return;
+      const nextPuzzles = getPuzzlesForLanguage(nextLang);
+      const nextPractice = nextPuzzles[1] ?? nextPuzzles[0];
+      const nextDailySlice = loadOrCreateDailySlice(dateKey, nextLang, difficulty);
+
+      setLang(nextLang);
+      setDailyState(nextDailySlice);
+      setPracticePuzzleId(nextPractice.id);
+      setPracticeBoard(createInitialBoard(nextPractice, 'normal'));
+      setFlipNonceByRung([0, 0, 0, 0]);
+      setStatusMessage(null);
+      setOutcomeModalOpen(false);
+      if (screen === 'gameover' && nextDailySlice.board.outcome === 'playing') {
+        setScreen('playing');
+      }
+    },
+    [lang, difficulty, dateKey, screen],
+  );
+
+  const handleChangeDifficulty = useCallback(
+    (nextDifficulty: Difficulty) => {
+      if (nextDifficulty === difficulty) return;
+      saveDifficulty(nextDifficulty);
+      const nextDailySlice = loadOrCreateDailySlice(dateKey, lang, nextDifficulty);
+      setDifficulty(nextDifficulty);
+      setDailyState(nextDailySlice);
+      setFlipNonceByRung([0, 0, 0, 0]);
+      setStatusMessage(null);
+      setOutcomeModalOpen(false);
+      if (mode === 'daily') {
+        if (screen === 'gameover' && nextDailySlice.board.outcome === 'playing') {
+          setScreen('playing');
+        } else if (screen === 'paused') {
+          setScreen(nextDailySlice.board.outcome !== 'playing' ? 'gameover' : 'playing');
+        }
+      }
+    },
+    [difficulty, dateKey, lang, mode, screen],
+  );
 
   const triggerShake = useCallback((rungIdx: number) => {
     setShakeRungIndex(null);
@@ -161,20 +278,24 @@ export default function App() {
     }
   }, [dailyBoard.outcome]);
 
-  const handleStartPractice = useCallback((targetId?: string) => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-    const chosenId = targetId ?? practicePuzzleId;
-    const chosen = PUZZLES.find((p) => p.id === chosenId) ?? PUZZLES[1];
-    setMode('practice');
-    setPracticePuzzleId(chosen.id);
-    setPracticeBoard(createInitialBoard(chosen));
-    setFlipNonceByRung([0, 0, 0, 0]);
-    setStatusMessage({ text: `Practice puzzle: ${chosen.title}`, tone: 'neutral' });
-    setOutcomeModalOpen(false);
-    setScreen('playing');
-  }, [practicePuzzleId]);
+  const handleStartPractice = useCallback(
+    (targetId?: string) => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      const chosenId = targetId ?? practicePuzzleId;
+      const chosen =
+        langPuzzles.find((p) => p.id === chosenId) ?? langPuzzles[1] ?? langPuzzles[0];
+      setMode('practice');
+      setPracticePuzzleId(chosen.id);
+      setPracticeBoard(createInitialBoard(chosen, 'normal'));
+      setFlipNonceByRung([0, 0, 0, 0]);
+      setStatusMessage({ text: t.messages.practiceStarted(chosen.title), tone: 'neutral' });
+      setOutcomeModalOpen(false);
+      setScreen('playing');
+    },
+    [practicePuzzleId, langPuzzles, t],
+  );
 
   const handleSelectSlot = useCallback(
     (rungIdx: number, slotIdx: number) => {
@@ -191,28 +312,28 @@ export default function App() {
 
   const handlePlaceLetter = useCallback(
     (letter: string) => {
-      const upper = letter.toUpperCase();
-      if (activeBoard.outcome !== 'playing') return;
+      const normalized = normalizeChar(letter, lang);
+      if (!normalized || activeBoard.outcome !== 'playing') return;
 
       const rungIdx = activeBoard.activeRungIndex;
       const rung = activeBoard.rungs[rungIdx];
       if (isRungLocked(rung)) {
-        setStatusMessage({ text: `Rung ${rungIdx + 1} is locked. Select an open rung.`, tone: 'neutral' });
+        setStatusMessage({ text: t.messages.rungLockedNotice(rungIdx + 1), tone: 'neutral' });
         return;
       }
 
-      if (!activePuzzle.tileRack.includes(upper)) {
+      if (!activePuzzle.tileRack.includes(normalized)) {
         soundEngine.playErrorShake();
         haptics.vibrateError();
         triggerShake(rungIdx);
-        setStatusMessage({ text: `Letter "${upper}" is not in today's 12-tile rack.`, tone: 'error' });
+        setStatusMessage({ text: t.messages.letterNotInRack(normalized), tone: 'error' });
         return;
       }
 
-      if (activeBoard.eliminatedRackLetters.includes(upper)) {
+      if (activeBoard.eliminatedRackLetters.includes(normalized)) {
         soundEngine.playErrorShake();
         haptics.vibrateError();
-        setStatusMessage({ text: `Letter "${upper}" was eliminated by a hint.`, tone: 'error' });
+        setStatusMessage({ text: t.messages.letterEliminated(normalized), tone: 'error' });
         return;
       }
 
@@ -224,7 +345,7 @@ export default function App() {
       }
 
       const nextLetters = [...rung.letters] as [string, string, string, string];
-      nextLetters[targetSlot] = upper;
+      nextLetters[targetSlot] = normalized;
 
       // Advance cursor to next unlocked slot (prefer empty slot, else next unlocked)
       let nextSlot = targetSlot;
@@ -250,7 +371,7 @@ export default function App() {
       haptics.vibrateTilePlace();
       setStatusMessage(null);
     },
-    [activeBoard, activePuzzle.tileRack, setActiveBoard, triggerShake],
+    [activeBoard, activePuzzle.tileRack, lang, t, setActiveBoard, triggerShake],
   );
 
   const handleBackspace = useCallback(() => {
@@ -314,7 +435,7 @@ export default function App() {
       else source = activeBoard.rungs[rungIdx - 1].acceptedWord ?? activeBoard.rungs[rungIdx + 1].acceptedWord;
 
       if (!source) return;
-      const nextLetters = source.split('').map((ch, idx) =>
+      const nextLetters = splitUnits(source).map((ch, idx) =>
         rung.lockedIndices.includes(idx) ? rung.letters[idx] : ch,
       ) as [string, string, string, string];
 
@@ -331,21 +452,21 @@ export default function App() {
       }));
       soundEngine.playTileTap();
       haptics.vibrateTilePlace();
-      setStatusMessage({ text: `Carried ${source} into Rung ${rungIdx + 1} — swap 1 tile.`, tone: 'neutral' });
+      setStatusMessage({ text: t.messages.carriedWord(source, rungIdx + 1), tone: 'neutral' });
     },
-    [activeBoard, activePuzzle.words, setActiveBoard],
+    [activeBoard, activePuzzle.words, t, setActiveBoard],
   );
 
   const handleCheckRung = useCallback(() => {
     if (activeBoard.outcome !== 'playing') return;
     const rungIdx = activeBoard.activeRungIndex;
-    const result = submitRungGuess(activeBoard, activePuzzle, rungIdx);
+    const result = submitRungGuess(activeBoard, activePuzzle, rungIdx, undefined, lang);
 
     if (!result.valid) {
       soundEngine.playErrorShake();
       haptics.vibrateError();
       triggerShake(rungIdx);
-      setStatusMessage({ text: result.error ?? 'Invalid entry.', tone: 'error' });
+      setStatusMessage({ text: result.error ?? t.messages.invalidEntry, tone: 'error' });
       return;
     }
 
@@ -362,7 +483,7 @@ export default function App() {
         setScreen('gameover');
         setOutcomeModalOpen(true);
       }, 480);
-      setStatusMessage({ text: 'Chain complete!', tone: 'success' });
+      setStatusMessage({ text: t.messages.chainComplete, tone: 'success' });
     } else if (result.board.outcome === 'lost') {
       haptics.vibrateError();
       setTimeout(() => {
@@ -370,23 +491,23 @@ export default function App() {
         setScreen('gameover');
         setOutcomeModalOpen(true);
       }, 480);
-      setStatusMessage({ text: 'No checks remaining.', tone: 'error' });
+      setStatusMessage({ text: t.messages.noChecksRemaining, tone: 'error' });
     } else if (result.solvedRung) {
       haptics.vibrateRungSolved();
       setTimeout(() => soundEngine.playRungSolved(), 280);
-      setStatusMessage({ text: `Rung ${rungIdx + 1} locked!`, tone: 'success' });
+      setStatusMessage({ text: t.messages.rungLockedSuccess(rungIdx + 1), tone: 'success' });
     } else {
       const exactCount = result.feedback?.filter((f) => f === 'exact').length ?? 0;
       setStatusMessage({
-        text: `Valid bridge! ${exactCount}/4 tiles match Rung ${rungIdx + 1}'s target.`,
+        text: t.messages.validBridge(exactCount, rungIdx + 1),
         tone: 'neutral',
       });
     }
-  }, [activeBoard, activePuzzle, setActiveBoard, triggerFlip, triggerShake]);
+  }, [activeBoard, activePuzzle, lang, t, setActiveBoard, triggerFlip, triggerShake]);
 
   const handleUseHint = useCallback(() => {
     if (activeBoard.outcome !== 'playing') return;
-    const res = applyHintTier(activeBoard, activePuzzle, activeBoard.activeRungIndex);
+    const res = applyHintTier(activeBoard, activePuzzle, activeBoard.activeRungIndex, lang);
     if (!res.applied) {
       setStatusMessage({ text: res.message, tone: 'neutral' });
       return;
@@ -407,26 +528,26 @@ export default function App() {
         }, 480);
       }
     }
-  }, [activeBoard, activePuzzle, setActiveBoard, triggerFlip]);
+  }, [activeBoard, activePuzzle, lang, setActiveBoard, triggerFlip]);
 
   const handleRestartCurrent = useCallback(() => {
-    setActiveBoard(() => createInitialBoard(activePuzzle));
+    setActiveBoard(() => createInitialBoard(activePuzzle, mode === 'daily' ? difficulty : 'normal'));
     setFlipNonceByRung([0, 0, 0, 0]);
-    setStatusMessage({ text: 'Puzzle reset.', tone: 'neutral' });
+    setStatusMessage({ text: t.messages.puzzleReset, tone: 'neutral' });
     setScreen('playing');
     setOutcomeModalOpen(false);
-  }, [activePuzzle, setActiveBoard]);
+  }, [activePuzzle, mode, difficulty, t, setActiveBoard]);
 
   const handlePlayPracticeNext = useCallback(() => {
-    const currentIdx = PUZZLES.findIndex((p) => p.id === activePuzzle.id);
-    const nextPuzzle = PUZZLES[(currentIdx + 1) % PUZZLES.length];
+    const currentIdx = langPuzzles.findIndex((p) => p.id === activePuzzle.id);
+    const nextPuzzle = langPuzzles[(currentIdx + 1) % langPuzzles.length];
     handleStartPractice(nextPuzzle.id);
-  }, [activePuzzle.id, handleStartPractice]);
+  }, [langPuzzles, activePuzzle.id, handleStartPractice]);
 
-  // Global keyboard shortcuts
+  // Global keyboard shortcuts (Unicode-aware for Latin diacritics, Cyrillic, Arabic, Hanzi)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
 
       if (rulesModalOpen) {
         if (e.key === 'Escape') setRulesModalOpen(false);
@@ -500,9 +621,10 @@ export default function App() {
         return;
       }
 
-      if (/^[a-zA-Z]$/.test(e.key)) {
+      const units = splitUnits(e.key);
+      if (units.length === 1 && /^\p{L}$/u.test(units[0])) {
         e.preventDefault();
-        handlePlaceLetter(e.key);
+        handlePlaceLetter(units[0]);
       }
     };
 
@@ -524,16 +646,20 @@ export default function App() {
     return (
       <>
         <TitleScreen
+          lang={lang}
+          difficulty={difficulty}
           puzzleNumber={daily.puzzleNumber}
           dailyPuzzle={daily.puzzle}
           dailyCompleted={dailyBoard.outcome !== 'playing'}
           dailyInProgress={dailyBoard.checksUsed > 0 && dailyBoard.outcome === 'playing'}
           currentStreak={stats.currentStreak}
+          onChangeLanguage={handleChangeLanguage}
+          onChangeDifficulty={handleChangeDifficulty}
           onStartDaily={handleStartDaily}
           onStartPractice={() => handleStartPractice()}
           onOpenRules={() => setRulesModalOpen(true)}
         />
-        <RulesModal open={rulesModalOpen} onClose={() => setRulesModalOpen(false)} />
+        <RulesModal open={rulesModalOpen} lang={lang} onClose={() => setRulesModalOpen(false)} />
       </>
     );
   }
@@ -543,7 +669,7 @@ export default function App() {
   return (
     <div className="paper-grid-bg min-h-screen flex flex-col justify-between">
       {/* Slim World-Matched HUD Header */}
-      <header className="w-full border-b border-[rgba(24,26,24,0.12)] bg-white/95 px-4 sm:px-8 h-14 flex items-center justify-between gap-4">
+      <header className="w-full border-b border-[rgba(24,26,24,0.12)] bg-white/95 px-3 sm:px-8 h-14 flex items-center justify-between gap-2 sm:gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -552,30 +678,32 @@ export default function App() {
               e.currentTarget.blur();
               setScreen('title');
             }}
-            aria-label="Return to Chainwork title screen"
-            className="font-display text-xl font-bold text-[#181a18] hover:text-[#15803d] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            aria-label={t.hud.returnTitleAria}
+            className="font-display text-lg sm:text-xl font-bold text-[#181a18] hover:text-[#15803d] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             Chainwork
           </button>
           <span className="hidden sm:inline text-xs font-mono text-[#5b5e58] truncate">
-            {mode === 'daily' ? `Daily #${daily.puzzleNumber}` : `Practice · ${activePuzzle.title}`}
+            {mode === 'daily'
+              ? `${t.title.dailyLabel(daily.puzzleNumber)} · ${t.difficulty[difficulty]}`
+              : t.hud.practiceTag(activePuzzle.title)}
           </span>
         </div>
 
         {/* Live Gameplay Counters (desktop/tablet inline; mobile uses compact strip above board) */}
         <div className="hidden sm:flex items-center gap-4 sm:gap-6 text-xs font-mono tabular-nums">
           <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="text-[#5b5e58]">Checks</span>
+            <span className="text-[#5b5e58]">{t.hud.checks}</span>
             <span className="font-semibold text-[#181a18]">
               {activeBoard.checksUsed}/{activeBoard.maxChecks}
             </span>
           </div>
           <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="text-[#5b5e58]">Rungs</span>
+            <span className="text-[#5b5e58]">{t.hud.rungs}</span>
             <span className="font-semibold text-[#15803d]">{solvedCount}/4</span>
           </div>
           <div className="hidden md:flex items-center gap-1.5 whitespace-nowrap">
-            <span className="text-[#5b5e58]">Streak</span>
+            <span className="text-[#5b5e58]">{t.hud.streak}</span>
             <span className="font-semibold text-[#181a18]">{stats.currentStreak}</span>
           </div>
         </div>
@@ -590,11 +718,17 @@ export default function App() {
                 e.currentTarget.blur();
                 setOutcomeModalOpen(true);
               }}
-              className="px-2.5 h-9 sm:h-10 rounded-lg bg-[#15803d] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              className="px-2 sm:px-2.5 h-9 sm:h-10 rounded-lg bg-[#15803d] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
             >
-              Result
+              {t.hud.resultBtn}
             </button>
           )}
+          <LanguageSwitcher
+            lang={lang}
+            label={t.languageLabel}
+            compact
+            onChange={handleChangeLanguage}
+          />
           <button
             type="button"
             tabIndex={-1}
@@ -602,8 +736,8 @@ export default function App() {
               e.currentTarget.blur();
               setRulesModalOpen(true);
             }}
-            aria-label="How to Play"
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg hover:bg-[#eae8e1] text-[#181a18] flex items-center justify-center cursor-pointer"
+            aria-label={t.hud.howToPlayAria}
+            className="w-8 h-9 sm:w-10 sm:h-10 rounded-lg hover:bg-[#eae8e1] text-[#181a18] flex items-center justify-center cursor-pointer"
           >
             <HelpCircle className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -614,8 +748,8 @@ export default function App() {
               e.currentTarget.blur();
               setStatsModalOpen(true);
             }}
-            aria-label="Daily Statistics"
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg hover:bg-[#eae8e1] text-[#181a18] flex items-center justify-center cursor-pointer"
+            aria-label={t.hud.statsAria}
+            className="w-8 h-9 sm:w-10 sm:h-10 rounded-lg hover:bg-[#eae8e1] text-[#181a18] flex items-center justify-center cursor-pointer"
           >
             <BarChart3 className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -626,8 +760,8 @@ export default function App() {
               e.currentTarget.blur();
               handleToggleMute();
             }}
-            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg hover:bg-[#eae8e1] text-[#181a18] flex items-center justify-center cursor-pointer"
+            aria-label={muted ? t.hud.unmuteAria : t.hud.muteAria}
+            className="w-8 h-9 sm:w-10 sm:h-10 rounded-lg hover:bg-[#eae8e1] text-[#181a18] flex items-center justify-center cursor-pointer"
           >
             {muted ? <VolumeX className="w-4 h-4" aria-hidden="true" /> : <Volume2 className="w-4 h-4" aria-hidden="true" />}
           </button>
@@ -638,8 +772,8 @@ export default function App() {
               e.currentTarget.blur();
               setScreen('paused');
             }}
-            aria-label="Pause and puzzle archive"
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg hover:bg-[#eae8e1] text-[#181a18] flex items-center justify-center cursor-pointer"
+            aria-label={t.hud.pauseAria}
+            className="w-8 h-9 sm:w-10 sm:h-10 rounded-lg hover:bg-[#eae8e1] text-[#181a18] flex items-center justify-center cursor-pointer"
           >
             <Pause className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -650,15 +784,17 @@ export default function App() {
       <main className="flex-1 w-full max-w-5xl mx-auto px-3.5 sm:px-6 py-3 sm:py-6 flex flex-col gap-3.5 sm:gap-4 justify-center">
         {/* Mobile-only compact status line (keeps header completely collision-free on 390px) */}
         <div className="flex sm:hidden items-center justify-between px-1 text-xs font-mono tabular-nums text-[#5b5e58]">
-          <span>
-            {mode === 'daily' ? `Daily #${daily.puzzleNumber}` : activePuzzle.title}
+          <span className="truncate">
+            {mode === 'daily'
+              ? `${t.title.dailyLabel(daily.puzzleNumber)} · ${t.difficulty[difficulty]}`
+              : activePuzzle.title}
           </span>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             <span>
-              Checks <strong className="text-[#181a18]">{activeBoard.checksUsed}/{activeBoard.maxChecks}</strong>
+              {t.hud.checks} <strong className="text-[#181a18]">{activeBoard.checksUsed}/{activeBoard.maxChecks}</strong>
             </span>
             <span>
-              Rungs <strong className="text-[#15803d]">{solvedCount}/4</strong>
+              {t.hud.rungs} <strong className="text-[#15803d]">{solvedCount}/4</strong>
             </span>
           </div>
         </div>
@@ -666,6 +802,7 @@ export default function App() {
         <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-3.5 sm:gap-5 items-start">
           <div className="order-1">
             <ChainBoard
+              lang={lang}
               puzzle={activePuzzle}
               board={activeBoard}
               flipNonceByRung={flipNonceByRung}
@@ -677,6 +814,7 @@ export default function App() {
           </div>
           <div className="order-3 lg:order-2">
             <LogicLedger
+              lang={lang}
               puzzle={activePuzzle}
               board={activeBoard}
               statusMessage={statusMessage}
@@ -685,6 +823,7 @@ export default function App() {
           </div>
           <div className="order-2 lg:order-3 lg:col-span-2">
             <TileRack
+              lang={lang}
               puzzle={activePuzzle}
               board={activeBoard}
               onPlaceLetter={handlePlaceLetter}
@@ -698,12 +837,17 @@ export default function App() {
 
       <OutcomeModal
         open={outcomeModalOpen}
+        lang={lang}
         mode={mode}
         puzzleNumber={daily.puzzleNumber}
         puzzle={activePuzzle}
         board={activeBoard}
         stats={stats}
         onClose={() => setOutcomeModalOpen(false)}
+        onOpenStats={() => {
+          setOutcomeModalOpen(false);
+          setStatsModalOpen(true);
+        }}
         onPlayPracticeNext={handlePlayPracticeNext}
         onReturnTitle={() => {
           setOutcomeModalOpen(false);
@@ -713,8 +857,11 @@ export default function App() {
 
       <PauseModal
         open={screen === 'paused'}
+        lang={lang}
         mode={mode}
+        difficulty={difficulty}
         currentPuzzleId={activePuzzle.id}
+        onChangeDifficulty={handleChangeDifficulty}
         onResume={() => setScreen(activeBoard.outcome !== 'playing' ? 'gameover' : 'playing')}
         onRestart={handleRestartCurrent}
         onSelectPuzzle={(id) => handleStartPractice(id)}
@@ -725,8 +872,15 @@ export default function App() {
         onReturnTitle={() => setScreen('title')}
       />
 
-      <StatsModal open={statsModalOpen} stats={stats} dateKey={dateKey} onClose={() => setStatsModalOpen(false)} />
-      <RulesModal open={rulesModalOpen} onClose={() => setRulesModalOpen(false)} />
+      <StatsModal
+        open={statsModalOpen}
+        lang={lang}
+        stats={stats}
+        dateKey={dateKey}
+        celebrateStreak={dailyBoard.outcome === 'won'}
+        onClose={() => setStatsModalOpen(false)}
+      />
+      <RulesModal open={rulesModalOpen} lang={lang} onClose={() => setRulesModalOpen(false)} />
     </div>
   );
 }

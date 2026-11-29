@@ -2,8 +2,11 @@ import React from 'react';
 import { ArrowDownToLine, Check, Lock, Sparkles } from 'lucide-react';
 import { PuzzleDefinition } from '../data/puzzles';
 import { BoardState, changedLetterIndex, hammingDistance, isRungLocked, TileFeedback } from '../game/rules';
+import { getTranslations } from '../i18n/translations';
+import { splitUnits, SupportedLanguage } from '../i18n/types';
 
 interface ChainBoardProps {
+  lang: SupportedLanguage;
   puzzle: PuzzleDefinition;
   board: BoardState;
   flipNonceByRung: number[];
@@ -34,6 +37,7 @@ function getTileStyle(fb: TileFeedback, isActiveSlot: boolean, isLockedSlot: boo
 }
 
 export const ChainBoard: React.FC<ChainBoardProps> = ({
+  lang,
   puzzle,
   board,
   flipNonceByRung,
@@ -42,6 +46,8 @@ export const ChainBoard: React.FC<ChainBoardProps> = ({
   onSelectSlot,
   onCarryAdjacent,
 }) => {
+  const t = getTranslations(lang);
+
   // Determine visible feedback for a slot in a middle rung
   const getSlotFeedback = (rungIdx: number, slotIdx: number): TileFeedback => {
     const rung = board.rungs[rungIdx];
@@ -73,12 +79,14 @@ export const ChainBoard: React.FC<ChainBoardProps> = ({
     const lower = getWord(upperFullIdx + 1);
     if (upper && lower && hammingDistance(upper, lower) === 1) {
       const idx = changedLetterIndex(upper, lower)!;
+      const upperUnits = splitUnits(upper);
+      const lowerUnits = splitUnits(lower);
       return {
         linked: true,
-        label: `${upper[idx]} → ${lower[idx]}`,
+        label: `${upperUnits[idx]} → ${lowerUnits[idx]}`,
       };
     }
-    return { linked: false, label: '1 letter' };
+    return { linked: false, label: t.board.oneLetter };
   };
 
   // Determine whether Carry Adjacent is available for a rung
@@ -94,16 +102,16 @@ export const ChainBoard: React.FC<ChainBoardProps> = ({
 
   return (
     <section
-      aria-label="Word chain board"
+      aria-label={t.board.sectionAria}
       className="bg-white border border-[rgba(24,26,24,0.12)] rounded-2xl p-4 sm:p-6 shadow-[0_8px_24px_rgba(24,26,24,0.05)] flex flex-col items-center"
     >
       {/* START ANCHOR */}
       <div className="w-full flex items-center justify-between gap-2 sm:gap-3 px-2 py-1.5 rounded-xl bg-[#f8f7f3] border border-[rgba(24,26,24,0.08)]">
-        <span className="w-14 sm:w-16 text-[11px] font-mono font-semibold uppercase tracking-wider text-[#5b5e58] whitespace-nowrap shrink-0">
-          Start
+        <span className="w-14 sm:w-16 text-start text-[11px] font-mono font-semibold uppercase tracking-wider text-[#5b5e58] whitespace-nowrap shrink-0">
+          {t.board.start}
         </span>
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          {puzzle.words[0].split('').map((ch, idx) => (
+        <div className="flex items-center gap-1.5 sm:gap-2" dir="ltr">
+          {splitUnits(puzzle.words[0]).map((ch, idx) => (
             <div
               key={idx}
               className={`w-11 h-11 sm:w-13 sm:h-13 rounded-lg border font-bold text-lg sm:text-2xl flex items-center justify-center select-none ${getTileStyle('anchor', false, false)}`}
@@ -112,8 +120,8 @@ export const ChainBoard: React.FC<ChainBoardProps> = ({
             </div>
           ))}
         </div>
-        <span className="w-14 sm:w-16 text-right text-[11px] font-mono text-[#5b5e58] whitespace-nowrap shrink-0">
-          Anchor
+        <span className="w-14 sm:w-16 text-end text-[11px] font-mono text-[#5b5e58] whitespace-nowrap shrink-0">
+          {t.board.anchor}
         </span>
       </div>
 
@@ -123,6 +131,7 @@ export const ChainBoard: React.FC<ChainBoardProps> = ({
         return (
           <div className="flex items-center justify-center h-6 my-0.5">
             <span
+              dir={b.linked ? 'ltr' : undefined}
               className={`inline-flex items-center gap-1.5 text-[11px] font-mono px-2 py-0.5 rounded transition-colors ${
                 b.linked ? 'text-[#15803d] font-semibold animate-link-snap' : 'text-[#5b5e58]/70'
               }`}
@@ -155,35 +164,41 @@ export const ChainBoard: React.FC<ChainBoardProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectSlot(rungIdx, 0)}
-                className="w-14 sm:w-16 text-left flex flex-col shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#15803d] rounded"
-                aria-label={`Select Rung ${rungIdx + 1}`}
+                className="w-14 sm:w-16 text-start flex flex-col shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#15803d] rounded"
+                aria-label={t.board.selectRungAria(rungIdx + 1)}
               >
                 <span
                   className={`text-xs font-mono font-semibold whitespace-nowrap ${
                     isActive ? 'text-[#15803d]' : 'text-[#5b5e58]'
                   }`}
                 >
-                  Rung {rungIdx + 1}
+                  {t.board.rung(rungIdx + 1)}
                 </span>
                 <span className="text-[11px] text-[#5b5e58] flex items-center gap-1 whitespace-nowrap">
                   {rung.status === 'solved' && (
                     <>
                       <Check className="w-3 h-3 text-[#15803d]" aria-hidden="true" />
-                      Solved
+                      {t.board.solved}
                     </>
                   )}
                   {rung.status === 'hint-solved' && (
                     <>
                       <Sparkles className="w-3 h-3 text-[#1d4ed8]" aria-hidden="true" />
-                      Revealed
+                      {t.board.revealed}
                     </>
                   )}
-                  {rung.status === 'bridged' && 'Bridged'}
-                  {rung.status === 'unsolved' && (rung.hintTier > 0 ? `Hint ${rung.hintTier}/3` : 'Open')}
+                  {rung.status === 'bridged' && t.board.bridged}
+                  {rung.status === 'unsolved' &&
+                    (rung.hintTier > 0 ? t.board.hintProgress(rung.hintTier) : t.board.open)}
                 </span>
               </button>
 
-              <div className="flex items-center gap-1.5 sm:gap-2" role="group" aria-label={`Rung ${rungIdx + 1} letter slots`}>
+              <div
+                dir="ltr"
+                className="flex items-center gap-1.5 sm:gap-2"
+                role="group"
+                aria-label={t.board.rungSlotsAria(rungIdx + 1)}
+              >
                 {[0, 1, 2, 3].map((slotIdx) => {
                   const ch = rung.letters[slotIdx];
                   const fb = getSlotFeedback(rungIdx, slotIdx);
@@ -201,7 +216,7 @@ export const ChainBoard: React.FC<ChainBoardProps> = ({
                         e.currentTarget.blur();
                         onSelectSlot(rungIdx, slotIdx);
                       }}
-                      aria-label={`Rung ${rungIdx + 1} slot ${slotIdx + 1}${ch ? `: ${ch}` : ': empty'}${isSlotLocked ? ' (locked hint)' : ''}`}
+                      aria-label={t.board.slotAria(rungIdx + 1, slotIdx + 1, ch, isSlotLocked)}
                       style={
                         flipNonce > 0
                           ? { animationDelay: `${slotIdx * 75}ms` }
@@ -242,12 +257,12 @@ export const ChainBoard: React.FC<ChainBoardProps> = ({
                       e.currentTarget.blur();
                       onCarryAdjacent(rungIdx);
                     }}
-                    title={`Copy letters from ${carrySource}`}
-                    aria-label={`Carry letters from ${carrySource} into Rung ${rungIdx + 1}`}
+                    title={t.board.carryTitle(carrySource)}
+                    aria-label={t.board.carryAria(carrySource, rungIdx + 1)}
                     className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium text-[#181a18] bg-[#eae8e1] hover:bg-[#dcd8ce] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <ArrowDownToLine className="w-3 h-3" aria-hidden="true" />
-                    Carry
+                    {t.board.carry}
                   </button>
                 ) : (
                   <span className="text-[11px] font-mono text-[#5b5e58]">
@@ -260,6 +275,7 @@ export const ChainBoard: React.FC<ChainBoardProps> = ({
             {/* BRIDGE BELOW RUNG */}
             <div className="flex items-center justify-center h-6 my-0.5">
               <span
+                dir={bridgeAfter.linked ? 'ltr' : undefined}
                 className={`inline-flex items-center gap-1.5 text-[11px] font-mono px-2 py-0.5 rounded transition-colors ${
                   bridgeAfter.linked ? 'text-[#15803d] font-semibold animate-link-snap' : 'text-[#5b5e58]/70'
                 }`}
@@ -274,11 +290,11 @@ export const ChainBoard: React.FC<ChainBoardProps> = ({
 
       {/* GOAL ANCHOR */}
       <div className="w-full flex items-center justify-between gap-2 sm:gap-3 px-2 py-1.5 rounded-xl bg-[#f0f7f2] border border-[#15803d]/25">
-        <span className="w-14 sm:w-16 text-[11px] font-mono font-semibold uppercase tracking-wider text-[#15803d] whitespace-nowrap shrink-0">
-          Goal
+        <span className="w-14 sm:w-16 text-start text-[11px] font-mono font-semibold uppercase tracking-wider text-[#15803d] whitespace-nowrap shrink-0">
+          {t.board.goal}
         </span>
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          {puzzle.words[5].split('').map((ch, idx) => (
+        <div className="flex items-center gap-1.5 sm:gap-2" dir="ltr">
+          {splitUnits(puzzle.words[5]).map((ch, idx) => (
             <div
               key={idx}
               className="w-11 h-11 sm:w-13 sm:h-13 rounded-lg border border-[#14532d] border-b-[3px] border-b-[#052e16] bg-[#15803d] text-white font-bold text-lg sm:text-2xl flex items-center justify-center select-none"
@@ -287,8 +303,8 @@ export const ChainBoard: React.FC<ChainBoardProps> = ({
             </div>
           ))}
         </div>
-        <span className="w-14 sm:w-16 text-right text-[11px] font-mono text-[#15803d] whitespace-nowrap shrink-0">
-          Target
+        <span className="w-14 sm:w-16 text-end text-[11px] font-mono text-[#15803d] whitespace-nowrap shrink-0">
+          {t.board.target}
         </span>
       </div>
     </section>

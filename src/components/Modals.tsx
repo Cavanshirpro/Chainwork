@@ -1,30 +1,74 @@
 import React, { useState } from 'react';
-import { Check, Copy, Home, Play, RotateCcw, Share2, X } from 'lucide-react';
+import { BarChart3, Check, Copy, Flame, Home, Play, RotateCcw, Share2, X } from 'lucide-react';
 import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { getLocalDateKey, PUZZLES, PuzzleDefinition } from '../data/puzzles';
-import { BoardState, countTotalHintTiersUsed, generateShareText, tileFeedbackToEmoji } from '../game/rules';
+import { getLocalDateKey, getPuzzlesForLanguage, PuzzleDefinition } from '../data/puzzles';
+import {
+  BoardState,
+  countTotalHintTiersUsed,
+  Difficulty,
+  DIFFICULTY_PRESETS,
+  generateShareText,
+  tileFeedbackToEmoji,
+} from '../game/rules';
 import { buildWeeklyCompletionSeries, PlayerStats, WeeklyCompletionPoint } from '../game/storage';
+import { getTranslations } from '../i18n/translations';
+import { SupportedLanguage } from '../i18n/types';
+import { haptics } from '../utils/haptics';
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof document !== 'undefined') {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    try {
+      const ok = document.execCommand('copy');
+      return ok;
+    } catch {
+      return false;
+    } finally {
+      document.body.removeChild(textarea);
+    }
+  }
+  return false;
+}
 
 interface OutcomeModalProps {
   open: boolean;
+  lang: SupportedLanguage;
   mode: 'daily' | 'practice';
   puzzleNumber: number;
   puzzle: PuzzleDefinition;
   board: BoardState;
   stats: PlayerStats;
   onClose: () => void;
+  onOpenStats: () => void;
   onPlayPracticeNext: () => void;
   onReturnTitle: () => void;
 }
 
 export const OutcomeModal: React.FC<OutcomeModalProps> = ({
   open,
+  lang,
   mode,
   puzzleNumber,
   puzzle,
   board,
   stats,
   onClose,
+  onOpenStats,
   onPlayPracticeNext,
   onReturnTitle,
 }) => {
@@ -32,12 +76,15 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
 
   if (!open) return null;
 
+  const t = getTranslations(lang);
+  const langPuzzles = getPuzzlesForLanguage(lang);
   const won = board.outcome === 'won';
   const hintsUsed = countTotalHintTiersUsed(board);
   const winPct = stats.played > 0 ? Math.round((stats.won / stats.played) * 100) : 0;
+  const activeDifficulty = board.difficulty ?? 'normal';
 
   const shareText = generateShareText({
-    puzzleNumber: mode === 'daily' ? puzzleNumber : PUZZLES.findIndex((p) => p.id === puzzle.id) + 1,
+    puzzleNumber: mode === 'daily' ? puzzleNumber : langPuzzles.findIndex((p) => p.id === puzzle.id) + 1,
     startWord: puzzle.words[0],
     goalWord: puzzle.words[5],
     won,
@@ -46,17 +93,17 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
     streak: stats.currentStreak,
     hintsUsed,
     shareRows: board.shareRows,
+    lang,
+    difficulty: mode === 'daily' ? activeDifficulty : undefined,
   });
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(shareText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2200);
-    } catch {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2200);
+    const ok = await copyTextToClipboard(shareText);
+    if (ok) {
+      haptics.vibrateTilePlace();
     }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2200);
   };
 
   return (
@@ -70,23 +117,25 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
         <div className="flex items-start justify-between gap-4 mb-4">
           <div>
             <div className="text-xs font-mono text-[#5b5e58] tabular-nums mb-1">
-              {mode === 'daily' ? `Daily #${puzzleNumber}` : `Practice · ${puzzle.title}`}
+              {mode === 'daily'
+                ? `${t.title.dailyLabel(puzzleNumber)} · ${t.difficulty[activeDifficulty]}`
+                : t.hud.practiceTag(puzzle.title)}
             </div>
             <h2 id="outcome-modal-title" className="font-display text-2xl font-bold text-[#181a18]">
-              {won ? 'Chain Complete' : 'Out of Checks'}
+              {won ? t.modals.outcomeWon : t.modals.outcomeLost}
             </h2>
             <p className="text-xs text-[#5b5e58] mt-1">
               {won
                 ? board.winMode === 'alternate'
-                  ? 'Solved via a valid alternate word bridge.'
-                  : `${puzzle.words[0]} → ${puzzle.words[5]} bridged in ${board.checksUsed} checks.`
-                : `Canonical chain: ${puzzle.words.join(' → ')}`}
+                  ? t.modals.outcomeAlternate
+                  : t.modals.outcomeCanonical(puzzle.words[0], puzzle.words[5], board.checksUsed)
+                : t.modals.outcomeCanonicalReveal(puzzle.words.join(' → '))}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close result modal"
+            aria-label={t.modals.closeAria}
             className="w-10 h-10 rounded-lg hover:bg-[#eae8e1] flex items-center justify-center text-[#5b5e58] cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" aria-hidden="true" />
@@ -96,10 +145,10 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
         {/* Streak & Stats Row */}
         <div className="grid grid-cols-4 gap-2 mb-5">
           {[
-            { label: 'Played', value: stats.played },
-            { label: 'Win %', value: `${winPct}%` },
-            { label: 'Streak', value: stats.currentStreak },
-            { label: 'Best', value: stats.maxStreak },
+            { label: t.modals.played, value: stats.played },
+            { label: t.modals.winPct, value: `${winPct}%` },
+            { label: t.modals.streak, value: stats.currentStreak },
+            { label: t.modals.best, value: stats.maxStreak },
           ].map((stat) => (
             <div
               key={stat.label}
@@ -108,23 +157,28 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
               <div className="text-xl font-bold font-mono text-[#181a18] tabular-nums">
                 {stat.value}
               </div>
-              <div className="text-[11px] text-[#5b5e58]">{stat.label}</div>
+              <div className="text-[11px] text-[#5b5e58] truncate">{stat.label}</div>
             </div>
           ))}
         </div>
 
         {/* Spoiler-Free Result Grid Preview */}
         <div className="rounded-xl bg-[#f8f7f3] border border-[rgba(24,26,24,0.1)] p-4 mb-5">
-          <div className="flex items-center justify-between text-xs font-semibold text-[#181a18] mb-2">
-            <span>Spoiler-Free Result Grid</span>
-            <span className="font-mono text-[#5b5e58] tabular-nums">
-              {won ? `${board.checksUsed}/${board.maxChecks}` : `X/${board.maxChecks}`} · {hintsUsed} hints
+          <div className="flex items-center justify-between text-xs font-semibold text-[#181a18] mb-2 gap-2">
+            <span>{t.modals.spoilerFreeGrid}</span>
+            <span className="font-mono text-[#5b5e58] tabular-nums whitespace-nowrap">
+              {won ? `${board.checksUsed}/${board.maxChecks}` : `X/${board.maxChecks}`} ·{' '}
+              {t.modals.hintsCount(hintsUsed)}
             </span>
           </div>
 
-          <div className="flex flex-col items-center gap-1 py-2 font-mono text-base leading-none select-all">
+          <div
+            dir="ltr"
+            data-testid="share-emoji-grid"
+            className="flex flex-col items-center gap-1 py-2 font-mono text-base leading-none select-all"
+          >
             {board.shareRows.length === 0 ? (
-              <span className="text-xs text-[#5b5e58]">No checks recorded</span>
+              <span className="text-xs text-[#5b5e58]">{t.modals.noChecksRecorded}</span>
             ) : (
               board.shareRows.map((row, idx) => (
                 <div key={idx} className="tracking-widest">
@@ -136,26 +190,27 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
 
           <button
             type="button"
+            data-testid="share-result-btn"
             onClick={handleCopy}
             className="mt-3 w-full inline-flex items-center justify-center gap-2 h-11 px-4 rounded-lg bg-[#181a18] hover:bg-[#2d302d] text-white font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
           >
             {copied ? (
               <>
                 <Check className="w-4 h-4 text-[#86efac]" aria-hidden="true" />
-                Copied to Clipboard
+                {t.modals.copied}
               </>
             ) : (
               <>
-                <Copy className="w-4 h-4" aria-hidden="true" />
-                <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
-                Copy Spoiler-Free Result
+                <Share2 className="w-4 h-4" aria-hidden="true" />
+                <Copy className="w-3.5 h-3.5 opacity-80" aria-hidden="true" />
+                {t.modals.copyResult}
               </>
             )}
           </button>
         </div>
 
         {/* Next Actions */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
           <button
             type="button"
             data-start="true"
@@ -163,15 +218,24 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
             className="flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 rounded-lg bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap"
           >
             <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-            Practice Next
+            {t.modals.practiceNext}
+          </button>
+          <button
+            type="button"
+            data-testid="outcome-view-stats-btn"
+            onClick={onOpenStats}
+            className="inline-flex items-center justify-center gap-1.5 h-11 px-3.5 rounded-lg bg-[#f8f7f3] hover:bg-[#eae8e1] border border-[rgba(24,26,24,0.12)] text-[#181a18] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <BarChart3 className="w-4 h-4 text-[#15803d]" aria-hidden="true" />
+            {t.modals.viewStatsBtn}
           </button>
           <button
             type="button"
             onClick={onReturnTitle}
-            className="inline-flex items-center justify-center gap-1.5 h-11 px-4 rounded-lg bg-[#eae8e1] hover:bg-[#dcd8ce] text-[#181a18] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 h-11 px-3.5 rounded-lg bg-[#eae8e1] hover:bg-[#dcd8ce] text-[#181a18] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap"
           >
             <Home className="w-4 h-4" aria-hidden="true" />
-            Title
+            {t.modals.titleBtn}
           </button>
         </div>
       </div>
@@ -181,8 +245,11 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
 
 interface PauseModalProps {
   open: boolean;
+  lang: SupportedLanguage;
   mode: 'daily' | 'practice';
+  difficulty: Difficulty;
   currentPuzzleId: string;
+  onChangeDifficulty: (difficulty: Difficulty) => void;
   onResume: () => void;
   onRestart: () => void;
   onSelectPuzzle: (puzzleId: string) => void;
@@ -192,8 +259,11 @@ interface PauseModalProps {
 
 export const PauseModal: React.FC<PauseModalProps> = ({
   open,
+  lang,
   mode,
+  difficulty,
   currentPuzzleId,
+  onChangeDifficulty,
   onResume,
   onRestart,
   onSelectPuzzle,
@@ -202,6 +272,10 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 }) => {
   if (!open) return null;
 
+  const t = getTranslations(lang);
+  const puzzles = getPuzzlesForLanguage(lang);
+  const activePreset = DIFFICULTY_PRESETS[difficulty];
+
   return (
     <div
       role="dialog"
@@ -209,15 +283,15 @@ export const PauseModal: React.FC<PauseModalProps> = ({
       aria-labelledby="pause-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto"
     >
-      <div className="bg-white border border-[rgba(24,26,24,0.16)] rounded-2xl max-w-md w-full p-6 shadow-xl my-auto">
+      <div className="bg-white border border-[rgba(24,26,24,0.16)] rounded-2xl max-w-md w-full p-6 shadow-xl my-auto max-h-[92vh] overflow-y-auto">
         <div className="flex items-center justify-between mb-4">
           <h2 id="pause-modal-title" className="font-display text-2xl font-bold text-[#181a18]">
-            Game Paused
+            {t.modals.pauseTitle}
           </h2>
           <button
             type="button"
             onClick={onResume}
-            aria-label="Resume game"
+            aria-label={t.modals.resumeAria}
             className="w-10 h-10 rounded-lg hover:bg-[#eae8e1] flex items-center justify-center text-[#5b5e58] cursor-pointer"
           >
             <X className="w-5 h-5" aria-hidden="true" />
@@ -228,55 +302,90 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <button
             type="button"
             onClick={onResume}
-            className="w-full h-11 rounded-lg bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-sm cursor-pointer"
+            className="w-full h-11 rounded-lg bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-sm cursor-pointer whitespace-nowrap"
           >
-            Resume Puzzle
+            {t.modals.resumeBtn}
           </button>
           <button
             type="button"
             onClick={onRestart}
-            className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-lg bg-[#eae8e1] hover:bg-[#dcd8ce] text-[#181a18] font-semibold text-sm cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-lg bg-[#eae8e1] hover:bg-[#dcd8ce] text-[#181a18] font-semibold text-sm cursor-pointer whitespace-nowrap"
           >
             <RotateCcw className="w-4 h-4" aria-hidden="true" />
-            Restart Current Puzzle
+            {t.modals.restartBtn}
           </button>
           {mode === 'practice' && (
             <button
               type="button"
               onClick={onReturnDaily}
-              className="w-full h-11 rounded-lg bg-[#f8f7f3] hover:bg-[#eae8e1] border border-[rgba(24,26,24,0.12)] text-[#181a18] font-semibold text-sm cursor-pointer"
+              className="w-full h-11 rounded-lg bg-[#f8f7f3] hover:bg-[#eae8e1] border border-[rgba(24,26,24,0.12)] text-[#181a18] font-semibold text-sm cursor-pointer whitespace-nowrap"
             >
-              Switch to Today’s Daily
+              {t.modals.switchDailyBtn}
             </button>
           )}
           <button
             type="button"
             onClick={onReturnTitle}
-            className="w-full h-11 rounded-lg bg-white hover:bg-[#f8f7f3] border border-[rgba(24,26,24,0.12)] text-[#5b5e58] font-semibold text-sm cursor-pointer"
+            className="w-full h-11 rounded-lg bg-white hover:bg-[#f8f7f3] border border-[rgba(24,26,24,0.12)] text-[#5b5e58] font-semibold text-sm cursor-pointer whitespace-nowrap"
           >
-            Return to Title Screen
+            {t.modals.returnTitleBtn}
           </button>
+        </div>
+
+        {/* Daily Difficulty Selector */}
+        <div className="py-4 border-t border-[rgba(24,26,24,0.1)]">
+          <div className="flex items-center justify-between text-xs mb-2 gap-2">
+            <span className="font-semibold text-[#181a18]">{t.difficulty.label}</span>
+            <span className="font-mono text-[#5b5e58] tabular-nums">
+              {t.difficulty.summary(activePreset.maxChecks, activePreset.startingRevealedCount)}
+            </span>
+          </div>
+          <div
+            role="group"
+            aria-label={t.difficulty.label}
+            className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#eae8e1] border border-[rgba(24,26,24,0.08)]"
+          >
+            {(['easy', 'normal', 'hard'] as Difficulty[]).map((level) => {
+              const selected = difficulty === level;
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  data-pause-difficulty={level}
+                  aria-pressed={selected}
+                  onClick={() => onChangeDifficulty(level)}
+                  className={`h-9 px-2.5 rounded-md text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                    selected
+                      ? 'bg-white text-[#181a18] shadow-xs'
+                      : 'text-[#5b5e58] hover:text-[#181a18]'
+                  }`}
+                >
+                  {t.difficulty[level]}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="pt-4 border-t border-[rgba(24,26,24,0.1)]">
           <h3 className="text-xs font-semibold text-[#181a18] mb-2">
-            Practice Archive ({PUZZLES.length} Puzzles)
+            {t.modals.archiveTitle(puzzles.length)}
           </h3>
-          <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
-            {PUZZLES.map((p, idx) => {
+          <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pe-1">
+            {puzzles.map((p, idx) => {
               const active = mode === 'practice' && p.id === currentPuzzleId;
               return (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => onSelectPuzzle(p.id)}
-                  className={`text-left px-2.5 py-2 rounded-lg border text-xs transition-colors cursor-pointer ${
+                  className={`text-start px-2.5 py-2 rounded-lg border text-xs transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#f0fdf4] border-[#15803d] text-[#14532d] font-semibold'
                       : 'bg-[#f8f7f3] hover:bg-[#eae8e1] border-[rgba(24,26,24,0.08)] text-[#181a18]'
                   }`}
                 >
-                  <div className="font-mono text-[11px] text-[#5b5e58]">
+                  <div className="font-mono text-[11px] text-[#5b5e58]" dir="ltr">
                     #{idx + 1} · {p.words[0]} → {p.words[5]}
                   </div>
                   <div className="truncate">{p.title}</div>
@@ -292,18 +401,39 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
 interface StatsModalProps {
   open: boolean;
+  lang: SupportedLanguage;
   stats: PlayerStats;
   dateKey?: string;
+  celebrateStreak?: boolean;
   onClose: () => void;
 }
 
-export const StatsModal: React.FC<StatsModalProps> = ({ open, stats, dateKey, onClose }) => {
+export const StatsModal: React.FC<StatsModalProps> = ({
+  open,
+  lang,
+  stats,
+  dateKey,
+  celebrateStreak = false,
+  onClose,
+}) => {
   if (!open) return null;
+  const t = getTranslations(lang);
   const winPct = stats.played > 0 ? Math.round((stats.won / stats.played) * 100) : 0;
-  const maxBucket = Math.max(1, ...Object.values(stats.distribution));
+  const distBuckets = [4, 5, 6, 7, 8, 9, 10];
+  if ((stats.distribution[11] ?? 0) > 0 || (stats.distribution[12] ?? 0) > 0) {
+    distBuckets.push(11, 12);
+  }
+  const maxBucket = Math.max(1, ...distBuckets.map((k) => stats.distribution[k] ?? 0));
   const resolvedDateKey = dateKey ?? getLocalDateKey();
-  const weeklyData = buildWeeklyCompletionSeries(stats, resolvedDateKey);
+  const weeklyData = buildWeeklyCompletionSeries(stats, resolvedDateKey, t.modals.weekdaysShort);
   const weeklyTotal = weeklyData.reduce((sum, pt) => sum + pt.completed, 0);
+
+  const statItems = [
+    { key: 'played', label: t.modals.played, value: stats.played, isStreak: false },
+    { key: 'winPct', label: t.modals.winPct, value: `${winPct}%`, isStreak: false },
+    { key: 'streak', label: t.modals.streak, value: stats.currentStreak, isStreak: true },
+    { key: 'best', label: t.modals.best, value: stats.maxStreak, isStreak: false },
+  ];
 
   return (
     <div
@@ -314,13 +444,21 @@ export const StatsModal: React.FC<StatsModalProps> = ({ open, stats, dateKey, on
     >
       <div className="bg-white border border-[rgba(24,26,24,0.16)] rounded-2xl max-w-md w-full p-6 shadow-xl my-auto max-h-[92vh] overflow-y-auto">
         <div className="flex items-center justify-between mb-4">
-          <h2 id="stats-modal-title" className="font-display text-2xl font-bold text-[#181a18]">
-            Daily Statistics
-          </h2>
+          <div>
+            <h2 id="stats-modal-title" className="font-display text-2xl font-bold text-[#181a18]">
+              {t.modals.statsTitle}
+            </h2>
+            {celebrateStreak && stats.currentStreak > 0 && (
+              <p className="text-xs font-medium text-[#15803d] mt-0.5 flex items-center gap-1">
+                <Flame className="w-3.5 h-3.5" aria-hidden="true" />
+                {t.modals.streakCelebration}
+              </p>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close statistics"
+            aria-label={t.modals.closeAria}
             className="w-10 h-10 rounded-lg hover:bg-[#eae8e1] flex items-center justify-center text-[#5b5e58] cursor-pointer"
           >
             <X className="w-5 h-5" aria-hidden="true" />
@@ -328,35 +466,53 @@ export const StatsModal: React.FC<StatsModalProps> = ({ open, stats, dateKey, on
         </div>
 
         <div className="grid grid-cols-4 gap-2 mb-5">
-          {[
-            { label: 'Played', value: stats.played },
-            { label: 'Win %', value: `${winPct}%` },
-            { label: 'Streak', value: stats.currentStreak },
-            { label: 'Best', value: stats.maxStreak },
-          ].map((stat) => (
-            <div
-              key={stat.label}
-              className="rounded-xl bg-[#f8f7f3] border border-[rgba(24,26,24,0.08)] py-2.5 px-2 text-center"
-            >
-              <div className="text-xl font-bold font-mono text-[#181a18] tabular-nums">
-                {stat.value}
+          {statItems.map((stat) => {
+            const shouldAnimate = stat.isStreak && celebrateStreak;
+            return (
+              <div
+                key={stat.key}
+                data-testid={stat.isStreak ? 'streak-card' : undefined}
+                data-celebrate={shouldAnimate ? 'true' : undefined}
+                className={`relative rounded-xl border py-2.5 px-2 text-center transition-colors ${
+                  shouldAnimate
+                    ? 'bg-[#f0fdf4] border-[#15803d]/45'
+                    : 'bg-[#f8f7f3] border-[rgba(24,26,24,0.08)]'
+                }`}
+              >
+                {shouldAnimate && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 rounded-xl border-2 border-[#15803d]/60 animate-streak-ring"
+                  />
+                )}
+                <div
+                  data-testid={stat.isStreak ? 'streak-value' : undefined}
+                  className={`text-xl font-bold font-mono tabular-nums inline-flex items-center justify-center gap-1 ${
+                    shouldAnimate
+                      ? 'text-[#15803d] animate-streak-celebrate'
+                      : 'text-[#181a18]'
+                  }`}
+                >
+                  {shouldAnimate && <Flame className="w-4 h-4 text-[#15803d] shrink-0" aria-hidden="true" />}
+                  <span>{stat.value}</span>
+                </div>
+                <div className="text-[11px] text-[#5b5e58] truncate">{stat.label}</div>
               </div>
-              <div className="text-[11px] text-[#5b5e58]">{stat.label}</div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* 7-Day Weekly Performance Streak Trend (Recharts) */}
         <div className="mb-5 rounded-xl bg-[#f8f7f3] border border-[rgba(24,26,24,0.08)] p-3.5">
-          <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center justify-between mb-2 gap-2">
             <h3 className="text-xs font-semibold text-[#181a18]">
-              Last 7 Days · Daily Trend
+              {t.modals.weeklyTrendTitle}
             </h3>
-            <span className="text-[11px] font-mono text-[#15803d] font-semibold tabular-nums">
-              {weeklyTotal}/7 completed
+            <span className="text-[11px] font-mono text-[#15803d] font-semibold tabular-nums whitespace-nowrap">
+              {t.modals.weeklyCompleted(weeklyTotal)}
             </span>
           </div>
-          <div className="w-full h-32" data-testid="weekly-streak-chart">
+          <div dir="ltr" className="w-full h-32" data-testid="weekly-streak-chart">
             <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <BarChart data={weeklyData} margin={{ top: 8, right: 6, left: -26, bottom: 0 }}>
                 <XAxis
@@ -383,10 +539,10 @@ export const StatsModal: React.FC<StatsModalProps> = ({ open, stats, dateKey, on
                         <div className="font-semibold">{pt.dateKey}</div>
                         <div>
                           {pt.won
-                            ? `Solved${pt.checksUsed !== null ? ` · ${pt.checksUsed}/10 checks` : ''}`
+                            ? t.modals.tooltipSolved(pt.checksUsed, pt.maxChecks)
                             : pt.checksUsed !== null
-                              ? 'Attempted · Not solved'
-                              : 'No puzzle completed'}
+                              ? t.modals.tooltipAttempted
+                              : t.modals.tooltipEmpty}
                         </div>
                       </div>
                     );
@@ -405,14 +561,14 @@ export const StatsModal: React.FC<StatsModalProps> = ({ open, stats, dateKey, on
           </div>
         </div>
 
-        <h3 className="text-xs font-semibold text-[#181a18] mb-2">Check Distribution</h3>
+        <h3 className="text-xs font-semibold text-[#181a18] mb-2">{t.modals.checkDistribution}</h3>
         <div className="flex flex-col gap-1.5">
-          {[4, 5, 6, 7, 8, 9, 10].map((checks) => {
+          {distBuckets.map((checks) => {
             const count = stats.distribution[checks] ?? 0;
             const widthPct = Math.max(8, Math.round((count / maxBucket) * 100));
             return (
               <div key={checks} className="flex items-center gap-2 text-xs font-mono">
-                <span className="w-5 text-right text-[#5b5e58] tabular-nums">{checks}</span>
+                <span className="w-5 text-end text-[#5b5e58] tabular-nums">{checks}</span>
                 <div className="flex-1 bg-[#f4f3ef] rounded h-5 overflow-hidden">
                   <div
                     className={`h-full rounded flex items-center justify-end px-2 text-[11px] font-semibold tabular-nums ${
@@ -434,11 +590,13 @@ export const StatsModal: React.FC<StatsModalProps> = ({ open, stats, dateKey, on
 
 interface RulesModalProps {
   open: boolean;
+  lang: SupportedLanguage;
   onClose: () => void;
 }
 
-export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
+export const RulesModal: React.FC<RulesModalProps> = ({ open, lang, onClose }) => {
   if (!open) return null;
+  const t = getTranslations(lang);
 
   return (
     <div
@@ -450,12 +608,12 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
       <div className="bg-white border border-[rgba(24,26,24,0.16)] rounded-2xl max-w-md w-full p-6 shadow-xl my-auto">
         <div className="flex items-center justify-between mb-4">
           <h2 id="rules-modal-title" className="font-display text-2xl font-bold text-[#181a18]">
-            How to Play
+            {t.modals.rulesTitle}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close rules"
+            aria-label={t.modals.closeAria}
             className="w-10 h-10 rounded-lg hover:bg-[#eae8e1] flex items-center justify-center text-[#5b5e58] cursor-pointer"
           >
             <X className="w-5 h-5" aria-hidden="true" />
@@ -463,38 +621,34 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
         </div>
 
         <div className="space-y-3 text-sm text-[#181a18] leading-relaxed">
-          <p>
-            Bridge the <strong>Start</strong> and <strong>Goal</strong> words across four middle rungs. Each adjacent pair of words must differ by <strong>exactly one letter</strong>.
-          </p>
-          <p>
-            Build words using the 12 letters in the <strong>Tile Rack</strong> (click tiles or type A–Z). Use <strong>Carry</strong> on an active rung to copy an adjacent word’s tiles and swap just one letter.
-          </p>
+          <p>{t.modals.rulesIntro1}</p>
+          <p>{t.modals.rulesIntro2}</p>
           <div className="rounded-xl bg-[#f8f7f3] border border-[rgba(24,26,24,0.08)] p-3.5 space-y-2 text-xs">
-            <div className="font-semibold text-[#181a18]">Tile-Logic Colors</div>
+            <div className="font-semibold text-[#181a18]">{t.modals.tileColorsTitle}</div>
             <div className="flex items-center gap-2">
-              <span className="w-5 h-5 rounded bg-[#15803d] text-white font-bold flex items-center justify-center">B</span>
-              <span>Emerald: Letter is in the exact spot for that rung.</span>
+              <span className="w-5 h-5 rounded bg-[#15803d] text-white font-bold flex items-center justify-center shrink-0">
+                1
+              </span>
+              <span>{t.modals.colorExactDesc}</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-5 h-5 rounded bg-[#b45309] text-white font-bold flex items-center justify-center">A</span>
-              <span>Amber: Letter belongs in this rung, different slot.</span>
+              <span className="w-5 h-5 rounded bg-[#b45309] text-white font-bold flex items-center justify-center shrink-0">
+                2
+              </span>
+              <span>{t.modals.colorPresentDesc}</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-5 h-5 rounded bg-[#52554e] text-white font-bold flex items-center justify-center">R</span>
-              <span>Slate: Letter is not used in this rung’s target word.</span>
+              <span className="w-5 h-5 rounded bg-[#52554e] text-white font-bold flex items-center justify-center shrink-0">
+                3
+              </span>
+              <span>{t.modals.colorAbsentDesc}</span>
             </div>
           </div>
           <div className="rounded-xl bg-[#eff6ff] border border-[#bfdbfe] p-3.5 space-y-1 text-xs text-[#1e3a8a]">
-            <div className="font-semibold">Three-Tier Hint System</div>
-            <p>
-              <strong>Tier 1 (Clue):</strong> Reveals the rung’s definition and shifting tile index.
-            </p>
-            <p>
-              <strong>Tier 2 (Letter):</strong> Locks one tile on the board and eliminates 2 decoy rack letters.
-            </p>
-            <p>
-              <strong>Tier 3 (Reveal):</strong> Solves and locks the full rung.
-            </p>
+            <div className="font-semibold">{t.modals.hintSystemTitle}</div>
+            <p>{t.modals.hintTier1Desc}</p>
+            <p>{t.modals.hintTier2Desc}</p>
+            <p>{t.modals.hintTier3Desc}</p>
           </div>
         </div>
 
@@ -503,7 +657,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
           onClick={onClose}
           className="mt-5 w-full h-11 rounded-lg bg-[#15803d] hover:bg-[#166534] text-white font-semibold text-sm cursor-pointer"
         >
-          Got It
+          {t.modals.gotIt}
         </button>
       </div>
     </div>

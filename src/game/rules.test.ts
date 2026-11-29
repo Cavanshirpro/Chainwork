@@ -6,10 +6,12 @@ import {
   applyHintTier,
   changedLetterIndex,
   createInitialBoard,
+  DIFFICULTY_PRESETS,
   evaluateTiles,
   generateShareText,
   hammingDistance,
   submitRungGuess,
+  tileFeedbackToEmoji,
 } from './rules';
 import { buildWeeklyCompletionSeries, DEFAULT_STATS } from './storage';
 
@@ -141,10 +143,14 @@ test('three-tier hint system progresses cleanly Tier 1 -> Tier 2 -> Tier 3', () 
 test('share text is strictly spoiler-free and excludes puzzle words', () => {
   const puzzle = PUZZLES[0];
   let board = createInitialBoard(puzzle);
+  board = submitRungGuess(board, puzzle, 0, 'CORD').board;
   board = submitRungGuess(board, puzzle, 0, 'BOLD').board;
   board = applyHintTier(board, puzzle, 1).board;
   board = applyHintTier(board, puzzle, 1).board;
   board = applyHintTier(board, puzzle, 1).board;
+
+  assert.equal(tileFeedbackToEmoji('exact'), '🟩');
+  assert.equal(tileFeedbackToEmoji('absent'), '⬛');
 
   const text = generateShareText({
     puzzleNumber: 330,
@@ -156,15 +162,58 @@ test('share text is strictly spoiler-free and excludes puzzle words', () => {
     streak: 4,
     hintsUsed: 3,
     shareRows: board.shareRows,
+    difficulty: 'hard',
   });
 
   // Must not reveal any middle rung solution words
   for (let i = 1; i <= 4; i++) {
     assert.equal(text.includes(puzzle.words[i]), false, `Share text leaked ${puzzle.words[i]}`);
   }
+  assert.equal(text.includes('🟩'), true);
+  assert.equal(text.includes('⬛'), true);
   assert.equal(text.includes('🟩🟩🟩🟩'), true);
   assert.equal(text.includes('🟦🟦🟦🟦'), true);
   assert.equal(text.includes('CHAINWORK #330'), true);
+  assert.equal(text.includes('· Hard'), true);
+});
+
+test('difficulty presets dynamically configure maxChecks and starting revealed letters', () => {
+  const puzzle = PUZZLES[0]; // COLD -> BOLD -> BALD -> BARD -> WARD -> WARM
+
+  assert.deepEqual(DIFFICULTY_PRESETS.easy, { id: 'easy', maxChecks: 12, startingRevealedCount: 2 });
+  assert.deepEqual(DIFFICULTY_PRESETS.normal, { id: 'normal', maxChecks: 10, startingRevealedCount: 1 });
+  assert.deepEqual(DIFFICULTY_PRESETS.hard, { id: 'hard', maxChecks: 7, startingRevealedCount: 0 });
+
+  const easyBoard = createInitialBoard(puzzle, 'easy');
+  assert.equal(easyBoard.difficulty, 'easy');
+  assert.equal(easyBoard.maxChecks, 12);
+  assert.equal(easyBoard.rungs[0].lockedIndices.length, 1);
+  assert.equal(easyBoard.rungs[2].lockedIndices.length, 1);
+  assert.equal(easyBoard.rungs[1].lockedIndices.length, 0);
+  assert.equal(easyBoard.rungs[3].lockedIndices.length, 0);
+  assert.equal(easyBoard.rungs[0].letters[0], 'B');
+  assert.equal(easyBoard.rungs[2].letters[2], 'R');
+  assert.equal(easyBoard.confirmedRackLetters.includes('B'), true);
+  assert.equal(easyBoard.confirmedRackLetters.includes('R'), true);
+  assert.equal(easyBoard.activeSlotIndex, 1);
+
+  const normalBoard = createInitialBoard(puzzle, 'normal');
+  assert.equal(normalBoard.difficulty, 'normal');
+  assert.equal(normalBoard.maxChecks, 10);
+  assert.equal(normalBoard.rungs[1].lockedIndices.length, 1);
+  assert.equal(normalBoard.rungs[1].letters[1], 'A');
+  assert.equal(normalBoard.rungs[0].lockedIndices.length, 0);
+  assert.equal(normalBoard.activeSlotIndex, 0);
+
+  const hardBoard = createInitialBoard(puzzle, 'hard');
+  assert.equal(hardBoard.difficulty, 'hard');
+  assert.equal(hardBoard.maxChecks, 7);
+  assert.equal(
+    hardBoard.rungs.reduce((sum, r) => sum + r.lockedIndices.length, 0),
+    0,
+  );
+  assert.equal(hardBoard.confirmedRackLetters.length, 0);
+  assert.equal(hardBoard.activeSlotIndex, 0);
 });
 
 test('buildWeeklyCompletionSeries returns 7 chronological days with accurate completion counts', () => {

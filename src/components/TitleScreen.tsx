@@ -1,42 +1,44 @@
 import React, { useState } from 'react';
 import { BookOpen, Layers, Play } from 'lucide-react';
 import { PuzzleDefinition } from '../data/puzzles';
-import { TileFeedback } from '../game/rules';
+import { Difficulty, DIFFICULTY_PRESETS, TileFeedback } from '../game/rules';
+import { getTranslations } from '../i18n/translations';
+import { splitUnits, SupportedLanguage } from '../i18n/types';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface TitleScreenProps {
+  lang: SupportedLanguage;
+  difficulty: Difficulty;
   puzzleNumber: number;
   dailyPuzzle: PuzzleDefinition;
   dailyCompleted: boolean;
   dailyInProgress: boolean;
   currentStreak: number;
+  onChangeLanguage: (lang: SupportedLanguage) => void;
+  onChangeDifficulty: (difficulty: Difficulty) => void;
   onStartDaily: () => void;
   onStartPractice: () => void;
   onOpenRules: () => void;
 }
 
-const SPECIMEN_ROWS: Array<{
-  word: string;
-  label: string;
-  feedback: TileFeedback[];
-}> = [
-  { word: 'DUSK', label: 'Start', feedback: ['anchor', 'anchor', 'anchor', 'anchor'] },
-  { word: 'DESK', label: 'U → E', feedback: ['exact', 'exact', 'exact', 'exact'] },
-  { word: 'DECK', label: 'S → C', feedback: ['exact', 'exact', 'exact', 'exact'] },
-  { word: 'PECK', label: 'D → P', feedback: ['hint', 'exact', 'exact', 'exact'] },
-  { word: 'PEAK', label: 'Goal', feedback: ['anchor', 'anchor', 'anchor', 'anchor'] },
-];
-
 export const TitleScreen: React.FC<TitleScreenProps> = ({
+  lang,
+  difficulty,
   puzzleNumber,
   dailyPuzzle,
   dailyCompleted,
   dailyInProgress,
   currentStreak,
+  onChangeLanguage,
+  onChangeDifficulty,
   onStartDaily,
   onStartPractice,
   onOpenRules,
 }) => {
   const [flippedTile, setFlippedTile] = useState<string | null>(null);
+  const t = getTranslations(lang);
+  const specimenRows = t.title.specimenRows;
+  const activePreset = DIFFICULTY_PRESETS[difficulty];
 
   const handleSpecimenClick = (rIdx: number, cIdx: number) => {
     const key = `${rIdx}-${cIdx}`;
@@ -60,18 +62,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   };
 
   const ctaLabel = dailyCompleted
-    ? "View Today's Result"
+    ? t.title.viewResult
     : dailyInProgress
-      ? 'Resume Daily Puzzle'
-      : "Play Today's Puzzle";
+      ? t.title.resumeDaily
+      : t.title.playDaily;
 
   return (
-    <main className="paper-grid-bg min-h-screen w-full flex flex-col justify-between px-6 py-8 md:px-12 lg:px-20">
+    <main className="paper-grid-bg min-h-screen w-full flex flex-col justify-between px-6 py-6 md:px-12 lg:px-20">
+      <div className="w-full max-w-5xl mx-auto flex justify-end mb-4">
+        <LanguageSwitcher lang={lang} label={t.languageLabel} onChange={onChangeLanguage} />
+      </div>
+
       <div className="flex-1 flex items-center justify-center">
         <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-12 lg:gap-16 items-center">
           {/* Left Column: Bespoke SVG Emblem, Metadata & Primary CTA over calm negative space */}
-          <section className="flex flex-col items-start text-left max-w-xl">
-            <div className="mb-6">
+          <section className="flex flex-col items-start text-start max-w-xl">
+            <div className="mb-6" dir="ltr">
               <svg
                 viewBox="0 0 320 68"
                 className="w-64 sm:w-72 h-auto"
@@ -130,26 +136,61 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
 
             <h1
-              className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-[#181a18] leading-[1.1] mb-4"
+              className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-[#181a18] leading-[1.15] mb-4"
               style={{ textWrap: 'balance' }}
             >
-              Bridge two words, one shifted tile at a time.
+              {t.title.headline}
             </h1>
 
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-[#5b5e58] font-medium mb-8 tabular-nums">
-              <span>Daily #{puzzleNumber}</span>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-[#5b5e58] font-medium mb-6 tabular-nums">
+              <span>{t.title.dailyLabel(puzzleNumber)}</span>
               <span aria-hidden="true">·</span>
               <span>{dailyPuzzle.title}</span>
               <span aria-hidden="true">·</span>
-              <span>
+              <span dir="ltr">
                 {dailyPuzzle.words[0]} → {dailyPuzzle.words[5]}
               </span>
               {currentStreak > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-[#15803d] font-semibold">Streak {currentStreak}</span>
+                  <span className="text-[#15803d] font-semibold">{t.title.streakLabel(currentStreak)}</span>
                 </>
               )}
+            </div>
+
+            {/* Daily Difficulty Selector */}
+            <div className="mb-7 w-full max-w-sm">
+              <div className="flex items-center justify-between text-xs mb-2 gap-3">
+                <span className="font-semibold text-[#181a18]">{t.difficulty.label}</span>
+                <span className="font-mono text-[#5b5e58] tabular-nums">
+                  {t.difficulty.summary(activePreset.maxChecks, activePreset.startingRevealedCount)}
+                </span>
+              </div>
+              <div
+                role="group"
+                aria-label={t.difficulty.label}
+                className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#eae8e1] border border-[rgba(24,26,24,0.08)]"
+              >
+                {(['easy', 'normal', 'hard'] as Difficulty[]).map((level) => {
+                  const selected = difficulty === level;
+                  return (
+                    <button
+                      key={level}
+                      type="button"
+                      data-difficulty={level}
+                      aria-pressed={selected}
+                      onClick={() => onChangeDifficulty(level)}
+                      className={`h-9 px-3 rounded-md text-xs font-semibold transition-all cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#15803d] ${
+                        selected
+                          ? 'bg-white text-[#181a18] shadow-xs'
+                          : 'text-[#5b5e58] hover:text-[#181a18]'
+                      }`}
+                    >
+                      {t.difficulty[level]}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
@@ -169,7 +210,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-lg bg-white hover:bg-[#eae8e1] text-[#181a18] border border-[rgba(24,26,24,0.16)] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181a18]"
               >
                 <Layers className="w-4 h-4" aria-hidden="true" />
-                Practice Archive
+                {t.title.practiceArchive}
               </button>
 
               <button
@@ -178,37 +219,37 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-3.5 text-sm font-medium text-[#5b5e58] hover:text-[#181a18] underline-offset-4 hover:underline transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <BookOpen className="w-4 h-4" aria-hidden="true" />
-                How to Play
+                {t.title.howToPlay}
               </button>
             </div>
           </section>
 
           {/* Right Column: Interactive Letterpress Specimen Showcase */}
           <aside
-            aria-label="Interactive word-chain preview"
+            aria-label={t.title.specimenTitle}
             className="bg-white border border-[rgba(24,26,24,0.12)] rounded-2xl p-6 sm:p-7 shadow-[0_12px_32px_rgba(24,26,24,0.06)] max-w-md w-full mx-auto"
           >
             <div className="flex items-center justify-between text-xs font-medium text-[#5b5e58] mb-5">
-              <span>Specimen Chain</span>
-              <span>Click any tile to flip</span>
+              <span>{t.title.specimenTitle}</span>
+              <span>{t.title.specimenHint}</span>
             </div>
 
             <div className="flex flex-col items-center gap-2">
-              {SPECIMEN_ROWS.map((row, rIdx) => (
-                <React.Fragment key={row.word}>
-                  <div className="flex items-center gap-3 w-full justify-between">
-                    <span className="w-12 text-right font-mono text-[11px] uppercase tracking-wider text-[#5b5e58]">
+              {specimenRows.map((row, rIdx) => (
+                <React.Fragment key={`${lang}-${row.word}-${rIdx}`}>
+                  <div className="flex items-center gap-3 w-full justify-between" dir="ltr">
+                    <span className="w-14 text-right font-mono text-[11px] uppercase tracking-wider text-[#5b5e58] truncate">
                       {row.label}
                     </span>
                     <div className="flex items-center gap-2">
-                      {row.word.split('').map((ch, cIdx) => {
+                      {splitUnits(row.word).map((ch, cIdx) => {
                         const isFlipped = flippedTile === `${rIdx}-${cIdx}`;
                         return (
                           <button
                             key={cIdx}
                             type="button"
                             onClick={() => handleSpecimenClick(rIdx, cIdx)}
-                            aria-label={`Flip specimen letter ${ch}`}
+                            aria-label={ch}
                             className={`w-11 h-11 sm:w-12 sm:h-12 rounded-lg border font-bold text-lg sm:text-xl flex items-center justify-center transition-transform hover:-translate-y-0.5 cursor-pointer select-none ${getTileClasses(row.feedback[cIdx])} ${isFlipped ? 'animate-tile-flip' : ''}`}
                           >
                             {ch}
@@ -216,9 +257,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                         );
                       })}
                     </div>
-                    <span className="w-12" aria-hidden="true" />
+                    <span className="w-14" aria-hidden="true" />
                   </div>
-                  {rIdx < SPECIMEN_ROWS.length - 1 && (
+                  {rIdx < specimenRows.length - 1 && (
                     <div className="h-3 w-px bg-[rgba(24,26,24,0.18)]" aria-hidden="true" />
                   )}
                 </React.Fragment>
@@ -226,8 +267,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
 
             <div className="mt-6 pt-4 border-t border-[rgba(24,26,24,0.08)] flex items-center justify-between text-xs text-[#5b5e58]">
-              <span>1-letter step per rung</span>
-              <span>3-tier progressive hints</span>
+              <span>{t.title.specimenFootLeft}</span>
+              <span>{t.title.specimenFootRight}</span>
             </div>
           </aside>
         </div>
@@ -235,7 +276,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Single flat control hint line in bottom safe margin */}
       <footer className="pt-6 text-center text-xs text-[#5b5e58] tracking-wide">
-        Enter Start · Type A–Z or Click Tiles · ↑↓ Switch Rung · Esc Pause
+        {t.title.footerShortcuts}
       </footer>
     </main>
   );

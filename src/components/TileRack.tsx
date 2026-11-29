@@ -2,8 +2,11 @@ import React from 'react';
 import { CornerDownLeft, Delete, RotateCcw } from 'lucide-react';
 import { PuzzleDefinition } from '../data/puzzles';
 import { BoardState, isRungLocked } from '../game/rules';
+import { getTranslations } from '../i18n/translations';
+import { SupportedLanguage } from '../i18n/types';
 
 interface TileRackProps {
+  lang: SupportedLanguage;
   puzzle: PuzzleDefinition;
   board: BoardState;
   onPlaceLetter: (letter: string) => void;
@@ -13,6 +16,7 @@ interface TileRackProps {
 }
 
 export const TileRack: React.FC<TileRackProps> = ({
+  lang,
   puzzle,
   board,
   onPlaceLetter,
@@ -20,26 +24,27 @@ export const TileRack: React.FC<TileRackProps> = ({
   onClearRung,
   onCheckRung,
 }) => {
+  const t = getTranslations(lang);
   const activeRung = board.rungs[board.activeRungIndex];
   const isLocked = isRungLocked(activeRung) || board.outcome !== 'playing';
   const isReadyToCheck = !isLocked && activeRung.letters.every((ch) => ch !== '');
 
   return (
     <section
-      aria-label="Letter tile rack"
+      aria-label={t.rack.sectionAria}
       className="bg-white border border-[rgba(24,26,24,0.12)] rounded-2xl p-4 sm:p-5 shadow-[0_8px_24px_rgba(24,26,24,0.05)]"
     >
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex items-center justify-between mb-3 gap-2">
         <span className="text-xs font-semibold text-[#181a18]">
-          Available Tile Rack ({puzzle.tileRack.length} Letters)
+          {t.rack.availableTiles(puzzle.tileRack.length)}
         </span>
         <span className="text-xs text-[#5b5e58]">
-          Editing Rung {board.activeRungIndex + 1} · Slot {board.activeSlotIndex + 1}
+          {t.rack.editingSlot(board.activeRungIndex + 1, board.activeSlotIndex + 1)}
         </span>
       </div>
 
-      {/* 12-tile letterpress rack */}
-      <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 mb-3.5">
+      {/* 12-tile letterpress rack (kept LTR for consistent index mapping) */}
+      <div dir="ltr" className="grid grid-cols-6 sm:grid-cols-12 gap-2 mb-3.5">
         {puzzle.tileRack.map((letter) => {
           const isEliminated = board.eliminatedRackLetters.includes(letter);
           const isConfirmed = board.confirmedRackLetters.includes(letter);
@@ -53,7 +58,7 @@ export const TileRack: React.FC<TileRackProps> = ({
                 e.currentTarget.blur();
                 onPlaceLetter(letter);
               }}
-              aria-label={`Place letter ${letter}${isEliminated ? ' (eliminated)' : isConfirmed ? ' (in chain)' : ''}`}
+              aria-label={t.rack.placeTileAria(letter, isEliminated, isConfirmed)}
               className={`relative h-12 rounded-lg border font-bold text-lg flex items-center justify-center transition-all select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15803d] ${
                 isEliminated
                   ? 'bg-[#f4f3ef] text-[#5b5e58]/40 border-[#e2e0d8] line-through cursor-not-allowed'
@@ -84,11 +89,11 @@ export const TileRack: React.FC<TileRackProps> = ({
               e.currentTarget.blur();
               onBackspace();
             }}
-            aria-label="Backspace letter"
+            aria-label={t.rack.backspaceAria}
             className="inline-flex items-center justify-center gap-1.5 h-11 px-4 rounded-lg bg-[#eae8e1] hover:bg-[#dcd8ce] disabled:opacity-50 text-[#181a18] font-medium text-xs transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
           >
             <Delete className="w-4 h-4" aria-hidden="true" />
-            Backspace
+            {t.rack.backspace}
           </button>
           <button
             type="button"
@@ -97,11 +102,11 @@ export const TileRack: React.FC<TileRackProps> = ({
               e.currentTarget.blur();
               onClearRung();
             }}
-            aria-label="Clear unlocked tiles in active rung"
+            aria-label={t.rack.clearAria}
             className="inline-flex items-center justify-center gap-1.5 h-11 px-4 rounded-lg bg-[#eae8e1] hover:bg-[#dcd8ce] disabled:opacity-50 text-[#181a18] font-medium text-xs transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            Clear
+            {t.rack.clear}
           </button>
         </div>
 
@@ -115,7 +120,7 @@ export const TileRack: React.FC<TileRackProps> = ({
           className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 h-11 px-6 rounded-lg bg-[#15803d] hover:bg-[#166534] disabled:bg-[#eae8e1] disabled:text-[#5b5e58] text-white font-semibold text-sm transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15803d]"
         >
           <CornerDownLeft className="w-4 h-4" aria-hidden="true" />
-          Check Rung
+          {t.rack.checkRung}
         </button>
       </div>
     </section>

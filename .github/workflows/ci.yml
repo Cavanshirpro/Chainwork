@@ -31,7 +31,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run lint
-      - run: node --import tsx --test src/game/rules.test.ts
+      - run: node --import tsx --test src/game/rules.test.ts src/game/i18n.test.ts
       - run: bun run build
   release-metadata:
     runs-on: ubuntu-24.04

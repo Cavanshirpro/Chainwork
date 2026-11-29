@@ -107,6 +107,35 @@ body {
   }
 }
 
+@keyframes streakCelebrate {
+  0% {
+    transform: scale(0.8) translateY(6px);
+    opacity: 0.35;
+  }
+  55% {
+    transform: scale(1.16) translateY(-3px);
+    opacity: 1;
+  }
+  78% {
+    transform: scale(0.96) translateY(1px);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes streakRing {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.12);
+    opacity: 0;
+  }
+}
+
 .animate-tile-pop {
   animation: tilePop 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -123,11 +152,21 @@ body {
   animation: linkSnap 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+.animate-streak-celebrate {
+  animation: streakCelebrate 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-streak-ring {
+  animation: streakRing 900ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-tile-pop,
   .animate-tile-flip,
   .animate-rung-shake,
-  .animate-link-snap {
+  .animate-link-snap,
+  .animate-streak-celebrate,
+  .animate-streak-ring {
     animation: none !important;
   }
 }

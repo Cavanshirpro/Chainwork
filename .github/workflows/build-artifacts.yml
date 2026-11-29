@@ -24,7 +24,7 @@ jobs:
       - run: python3 tools/release.py metadata
       - run: bun install --frozen-lockfile
       - run: bun run lint
-      - run: node --import tsx --test src/game/rules.test.ts
+      - run: node --import tsx --test src/game/rules.test.ts src/game/i18n.test.ts
       - run: bun run build
       - name: Package and verify release files
         run: python3 tools/release.py build --sha "$GITHUB_SHA"

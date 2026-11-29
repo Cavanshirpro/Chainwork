@@ -2,8 +2,11 @@ import React from 'react';
 import { Eye, KeyRound, Lightbulb, Sparkles } from 'lucide-react';
 import { PuzzleDefinition } from '../data/puzzles';
 import { BoardState, isRungLocked, TileFeedback } from '../game/rules';
+import { getTranslations } from '../i18n/translations';
+import { splitUnits, SupportedLanguage } from '../i18n/types';
 
 interface LogicLedgerProps {
+  lang: SupportedLanguage;
   puzzle: PuzzleDefinition;
   board: BoardState;
   statusMessage: { text: string; tone: 'neutral' | 'error' | 'success' | 'hint' } | null;
@@ -21,11 +24,13 @@ const MINI_TILE_CLASS: Record<TileFeedback, string> = {
 };
 
 export const LogicLedger: React.FC<LogicLedgerProps> = ({
+  lang,
   puzzle,
   board,
   statusMessage,
   onUseHint,
 }) => {
+  const t = getTranslations(lang);
   const activeIdx = board.activeRungIndex;
   const activeRung = board.rungs[activeIdx];
   const isLocked = isRungLocked(activeRung);
@@ -34,27 +39,24 @@ export const LogicLedger: React.FC<LogicLedgerProps> = ({
   const tierItems = [
     {
       tier: 1,
-      label: 'Tier 1 · Clue',
-      desc: 'Reveals definition & shifting slot',
+      shortLabel: t.ledger.tier1Short,
       icon: Lightbulb,
     },
     {
       tier: 2,
-      label: 'Tier 2 · Letter',
-      desc: 'Locks a tile & prunes 2 decoys',
+      shortLabel: t.ledger.tier2Short,
       icon: KeyRound,
     },
     {
       tier: 3,
-      label: 'Tier 3 · Reveal',
-      desc: 'Solves and locks full rung',
+      shortLabel: t.ledger.tier3Short,
       icon: Eye,
     },
   ];
 
   return (
     <aside
-      aria-label="Hints and tile deduction log"
+      aria-label={t.ledger.sectionAria}
       className="bg-white border border-[rgba(24,26,24,0.12)] rounded-2xl p-4 sm:p-5 shadow-[0_8px_24px_rgba(24,26,24,0.05)] flex flex-col gap-4"
     >
       {/* Inline Status / Feedback Banner */}
@@ -80,10 +82,10 @@ export const LogicLedger: React.FC<LogicLedgerProps> = ({
       <div>
         <div className="flex items-center justify-between mb-2.5">
           <h2 className="text-sm font-semibold text-[#181a18]">
-            Three-Tier Hints · Rung {activeIdx + 1}
+            {t.ledger.hintsTitle(activeIdx + 1)}
           </h2>
           <span className="text-xs font-mono text-[#5b5e58] tabular-nums">
-            Tier {activeRung.hintTier}/3
+            {t.ledger.tierFraction(activeRung.hintTier)}
           </span>
         </div>
 
@@ -95,7 +97,7 @@ export const LogicLedger: React.FC<LogicLedgerProps> = ({
             return (
               <div
                 key={item.tier}
-                className={`rounded-lg px-2.5 py-2 border text-left transition-colors ${
+                className={`rounded-lg px-2.5 py-2 border text-start transition-colors ${
                   unlocked
                     ? 'bg-[#eff6ff] border-[#93c5fd] text-[#1e3a8a]'
                     : 'bg-[#f8f7f3] border-[rgba(24,26,24,0.08)] text-[#5b5e58]'
@@ -106,7 +108,7 @@ export const LogicLedger: React.FC<LogicLedgerProps> = ({
                   <span>T{item.tier}</span>
                 </div>
                 <div className="text-[11px] leading-tight mt-0.5 truncate">
-                  {item.label.split('· ')[1]}
+                  {item.shortLabel}
                 </div>
               </div>
             );
@@ -121,13 +123,13 @@ export const LogicLedger: React.FC<LogicLedgerProps> = ({
             </div>
             {activeRung.shiftIndex !== null && (
               <div className="text-[11px] text-[#5b5e58] font-mono">
-                Tile {activeRung.shiftIndex + 1} shifts from previous rung
+                {t.ledger.shiftNote(activeRung.shiftIndex + 1)}
               </div>
             )}
           </div>
         ) : (
           <div className="rounded-lg bg-[#f8f7f3] border border-dashed border-[rgba(24,26,24,0.14)] px-3 py-2.5 mb-3 text-xs text-[#5b5e58]">
-            Unlock Tier 1 to reveal Rung {activeIdx + 1}’s definition clue and shifting letter index.
+            {t.ledger.unlockPrompt(activeIdx + 1)}
           </div>
         )}
 
@@ -142,10 +144,10 @@ export const LogicLedger: React.FC<LogicLedgerProps> = ({
         >
           <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
           {isLocked
-            ? `Rung ${activeIdx + 1} Locked`
+            ? t.ledger.rungLockedBtn(activeIdx + 1)
             : activeRung.hintTier >= 3
-              ? 'All 3 Hints Used'
-              : `Use Tier ${nextTier} Hint: ${tierItems[nextTier - 1].label.split('· ')[1]}`}
+              ? t.ledger.allHintsUsedBtn
+              : t.ledger.useHintBtn(nextTier, tierItems[nextTier - 1].shortLabel)}
         </button>
       </div>
 
@@ -153,26 +155,26 @@ export const LogicLedger: React.FC<LogicLedgerProps> = ({
       <div className="pt-3 border-t border-[rgba(24,26,24,0.1)]">
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-xs font-semibold text-[#181a18]">
-            Rung {activeIdx + 1} Checks
+            {t.ledger.checksTitle(activeIdx + 1)}
           </h3>
           <span className="text-[11px] font-mono text-[#5b5e58] tabular-nums">
-            {activeRung.guesses.length} recorded
+            {t.ledger.recordedCount(activeRung.guesses.length)}
           </span>
         </div>
 
         {activeRung.guesses.length === 0 ? (
           <p className="text-xs text-[#5b5e58]">
-            No checks on Rung {activeIdx + 1} yet. Place 4 tiles and press Enter to evaluate.
+            {t.ledger.noChecksYet(activeIdx + 1)}
           </p>
         ) : (
-          <div className="flex flex-col gap-1.5 max-h-36 overflow-y-auto pr-1">
+          <div className="flex flex-col gap-1.5 max-h-36 overflow-y-auto pe-1">
             {activeRung.guesses.map((g, gIdx) => (
               <div
                 key={gIdx}
                 className="flex items-center justify-between gap-2 px-2 py-1 rounded-md bg-[#f8f7f3]"
               >
-                <div className="flex items-center gap-1">
-                  {g.word.split('').map((ch, cIdx) => (
+                <div dir="ltr" className="flex items-center gap-1">
+                  {splitUnits(g.word).map((ch, cIdx) => (
                     <span
                       key={cIdx}
                       className={`w-6 h-6 rounded text-xs font-bold flex items-center justify-center ${MINI_TILE_CLASS[g.feedback[cIdx]]}`}
@@ -182,7 +184,9 @@ export const LogicLedger: React.FC<LogicLedgerProps> = ({
                   ))}
                 </div>
                 <span className="text-[11px] font-mono text-[#5b5e58]">
-                  {g.isExact ? 'Exact' : `${g.feedback.filter((f) => f === 'exact').length}/4 match`}
+                  {g.isExact
+                    ? t.ledger.exactMatch
+                    : t.ledger.partialMatch(g.feedback.filter((f) => f === 'exact').length)}
                 </span>
               </div>
             ))}
@@ -193,16 +197,16 @@ export const LogicLedger: React.FC<LogicLedgerProps> = ({
       {/* Legend */}
       <div className="pt-3 border-t border-[rgba(24,26,24,0.1)] flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#5b5e58]">
         <span className="inline-flex items-center gap-1">
-          <span className="w-2.5 h-2.5 rounded-xs bg-[#15803d]" aria-hidden="true" /> Exact
+          <span className="w-2.5 h-2.5 rounded-xs bg-[#15803d]" aria-hidden="true" /> {t.ledger.legendExact}
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="w-2.5 h-2.5 rounded-xs bg-[#b45309]" aria-hidden="true" /> In Rung
+          <span className="w-2.5 h-2.5 rounded-xs bg-[#b45309]" aria-hidden="true" /> {t.ledger.legendInRung}
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="w-2.5 h-2.5 rounded-xs bg-[#52554e]" aria-hidden="true" /> Miss
+          <span className="w-2.5 h-2.5 rounded-xs bg-[#52554e]" aria-hidden="true" /> {t.ledger.legendMiss}
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="w-2.5 h-2.5 rounded-xs bg-[#1d4ed8]" aria-hidden="true" /> Hint
+          <span className="w-2.5 h-2.5 rounded-xs bg-[#1d4ed8]" aria-hidden="true" /> {t.ledger.legendHint}
         </span>
       </div>
     </aside>
