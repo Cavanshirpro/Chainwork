@@ -26,6 +26,21 @@ export interface WeeklyCompletionPoint {
   maxChecks: number;
 }
 
+export type HeatmapActivityStatus = 'none' | 'attempted' | 'solved';
+
+export interface ThirtyDayHeatmapCell {
+  dateKey: string;
+  shortDate: string;
+  dayOfWeek: number; // 0 (Sun) .. 6 (Sat)
+  weekIndex: number; // 0..5 column in 30-day calendar matrix
+  status: HeatmapActivityStatus;
+  /** 0 = empty, 1 = attempted/lost, 2 = solved (8+ checks), 3 = solved (6-7 checks), 4 = solved (<=5 checks) */
+  intensity: 0 | 1 | 2 | 3 | 4;
+  checksUsed: number | null;
+  maxChecks: number;
+  isToday: boolean;
+}
+
 export interface SavedDailySession {
   dateKey: string;
   puzzleId: string;
@@ -99,6 +114,66 @@ export function buildWeeklyCompletionSeries(
     });
   }
   return points;
+}
+
+export function buildThirtyDayActivityHeatmap(
+  stats: PlayerStats,
+  endDateKey: string,
+): ThirtyDayHeatmapCell[] {
+  const firstDateKey = shiftDateKey(endDateKey, -29);
+  const [fy, fm, fd] = firstDateKey.split('-').map(Number);
+  const firstWeekday = new Date(Date.UTC(fy, fm - 1, fd)).getUTCDay();
+  const cells: ThirtyDayHeatmapCell[] = [];
+
+  for (let i = 0; i < 30; i++) {
+    const dk = shiftDateKey(firstDateKey, i);
+    const [y, m, d] = dk.split('-').map(Number);
+    const dayOfWeek = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    const weekIndex = Math.floor((firstWeekday + i) / 7);
+    const record = stats.dailyHistory[dk];
+    const isLegacyWin =
+      !record && stats.lastCompletedDateKey === dk && stats.won > 0;
+
+    let status: HeatmapActivityStatus = 'none';
+    let intensity: 0 | 1 | 2 | 3 | 4 = 0;
+
+    if (record) {
+      if (record.won) {
+        status = 'solved';
+        if (record.checksUsed <= 5) {
+          intensity = 4;
+        } else if (record.checksUsed <= 7) {
+          intensity = 3;
+        } else {
+          intensity = 2;
+        }
+      } else {
+        status = 'attempted';
+        intensity = 1;
+      }
+    } else if (isLegacyWin) {
+      status = 'solved';
+      intensity = 3;
+    }
+
+    cells.push({
+      dateKey: dk,
+      shortDate: `${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')}`,
+      dayOfWeek,
+      weekIndex,
+      status,
+      intensity,
+      checksUsed: record ? record.checksUsed : null,
+      maxChecks: record?.maxChecks ?? 10,
+      isToday: dk === endDateKey,
+    });
+  }
+
+  return cells;
+}
+
+export function loadDailyHistoryFromStorage(): PlayerStats {
+  return loadStats();
 }
 
 export function loadStats(): PlayerStats {

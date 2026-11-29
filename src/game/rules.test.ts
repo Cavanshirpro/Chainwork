@@ -13,7 +13,11 @@ import {
   submitRungGuess,
   tileFeedbackToEmoji,
 } from './rules';
-import { buildWeeklyCompletionSeries, DEFAULT_STATS } from './storage';
+import {
+  buildThirtyDayActivityHeatmap,
+  buildWeeklyCompletionSeries,
+  DEFAULT_STATS,
+} from './storage';
 
 test('all puzzles have valid 6-word 1-letter-step chains in dictionary and tileRack', () => {
   for (const puzzle of PUZZLES) {
@@ -240,4 +244,50 @@ test('buildWeeklyCompletionSeries returns 7 chronological days with accurate com
   );
   assert.equal(series[6].checksUsed, 5);
   assert.equal(series[4].checksUsed, 10);
+});
+
+test('buildThirtyDayActivityHeatmap returns 30 chronological days with calendar grid coordinates and intensity levels', () => {
+  const stats = {
+    ...DEFAULT_STATS,
+    won: 4,
+    lastCompletedDateKey: '2026-11-29',
+    dailyHistory: {
+      '2026-10-20': { won: true, checksUsed: 4 }, // outside 30-day window (2026-10-31..2026-11-29)
+      '2026-11-01': { won: true, checksUsed: 9, maxChecks: 12 }, // intensity 2 (8+ checks)
+      '2026-11-12': { won: false, checksUsed: 10, maxChecks: 10 }, // intensity 1 (attempted)
+      '2026-11-22': { won: true, checksUsed: 7, maxChecks: 10 }, // intensity 3 (6-7 checks)
+      '2026-11-29': { won: true, checksUsed: 4, maxChecks: 10 }, // intensity 4 (<=5 checks)
+    },
+  };
+
+  const cells = buildThirtyDayActivityHeatmap(stats, '2026-11-29');
+  assert.equal(cells.length, 30);
+  assert.equal(cells[0].dateKey, '2026-10-31');
+  assert.equal(cells[0].dayOfWeek, 6); // Saturday
+  assert.equal(cells[0].weekIndex, 0);
+  assert.equal(cells[0].status, 'none');
+  assert.equal(cells[0].intensity, 0);
+
+  const nov1 = cells.find((c) => c.dateKey === '2026-11-01');
+  assert.ok(nov1);
+  assert.equal(nov1.dayOfWeek, 0); // Sunday starts weekIndex 1
+  assert.equal(nov1.weekIndex, 1);
+  assert.equal(nov1.status, 'solved');
+  assert.equal(nov1.intensity, 2);
+
+  const nov12 = cells.find((c) => c.dateKey === '2026-11-12');
+  assert.ok(nov12);
+  assert.equal(nov12.status, 'attempted');
+  assert.equal(nov12.intensity, 1);
+
+  const nov22 = cells.find((c) => c.dateKey === '2026-11-22');
+  assert.ok(nov22);
+  assert.equal(nov22.status, 'solved');
+  assert.equal(nov22.intensity, 3);
+
+  const today = cells[29];
+  assert.equal(today.dateKey, '2026-11-29');
+  assert.equal(today.isToday, true);
+  assert.equal(today.status, 'solved');
+  assert.equal(today.intensity, 4);
 });

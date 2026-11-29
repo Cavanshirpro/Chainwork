@@ -718,7 +718,7 @@ export default function App() {
                 e.currentTarget.blur();
                 setOutcomeModalOpen(true);
               }}
-              className="px-2 sm:px-2.5 h-9 sm:h-10 rounded-lg bg-[#15803d] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              className="hidden sm:inline-flex items-center px-2.5 h-10 rounded-lg bg-[#15803d] hover:bg-[#166534] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
             >
               {t.hud.resultBtn}
             </button>
@@ -783,19 +783,28 @@ export default function App() {
       {/* Main Play Workspace */}
       <main className="flex-1 w-full max-w-5xl mx-auto px-3.5 sm:px-6 py-3 sm:py-6 flex flex-col gap-3.5 sm:gap-4 justify-center">
         {/* Mobile-only compact status line (keeps header completely collision-free on 390px) */}
-        <div className="flex sm:hidden items-center justify-between px-1 text-xs font-mono tabular-nums text-[#5b5e58]">
+        <div className="flex sm:hidden items-center justify-between gap-2 px-1 text-xs font-mono tabular-nums text-[#5b5e58]">
           <span className="truncate">
             {mode === 'daily'
               ? `${t.title.dailyLabel(daily.puzzleNumber)} · ${t.difficulty[difficulty]}`
               : activePuzzle.title}
           </span>
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <span>
               {t.hud.checks} <strong className="text-[#181a18]">{activeBoard.checksUsed}/{activeBoard.maxChecks}</strong>
             </span>
             <span>
               {t.hud.rungs} <strong className="text-[#15803d]">{solvedCount}/4</strong>
             </span>
+            {activeBoard.outcome !== 'playing' && (
+              <button
+                type="button"
+                onClick={() => setOutcomeModalOpen(true)}
+                className="px-2 py-1 rounded-md bg-[#15803d] text-white font-sans text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+              >
+                {t.hud.resultBtn}
+              </button>
+            )}
           </div>
         </div>
 

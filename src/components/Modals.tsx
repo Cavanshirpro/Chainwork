@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BarChart3, Check, Copy, Flame, Home, Play, RotateCcw, Share2, X } from 'lucide-react';
 import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { getLocalDateKey, getPuzzlesForLanguage, PuzzleDefinition } from '../data/puzzles';
@@ -14,6 +14,7 @@ import { buildWeeklyCompletionSeries, PlayerStats, WeeklyCompletionPoint } from 
 import { getTranslations } from '../i18n/translations';
 import { SupportedLanguage } from '../i18n/types';
 import { haptics } from '../utils/haptics';
+import { StreakVisualizer } from './StreakVisualizer';
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -73,6 +74,15 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
   onReturnTitle,
 }) => {
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!open) return null;
 
@@ -103,7 +113,10 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
       haptics.vibrateTilePlace();
     }
     setCopied(true);
-    setTimeout(() => setCopied(false), 2200);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 2200);
   };
 
   return (
@@ -197,16 +210,19 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
             {copied ? (
               <>
                 <Check className="w-4 h-4 text-[#86efac]" aria-hidden="true" />
-                {t.modals.copied}
+                <span>{t.modals.copied}</span>
               </>
             ) : (
               <>
                 <Share2 className="w-4 h-4" aria-hidden="true" />
                 <Copy className="w-3.5 h-3.5 opacity-80" aria-hidden="true" />
-                {t.modals.copyResult}
+                <span>{t.modals.copyResult}</span>
               </>
             )}
           </button>
+          <span className="sr-only" aria-live="polite">
+            {copied ? t.modals.copied : ''}
+          </span>
         </div>
 
         {/* Next Actions */}
@@ -512,7 +528,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
               {t.modals.weeklyCompleted(weeklyTotal)}
             </span>
           </div>
-          <div dir="ltr" className="w-full h-32" data-testid="weekly-streak-chart">
+          <div dir="ltr" className="w-full h-28" data-testid="weekly-streak-chart">
             <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <BarChart data={weeklyData} margin={{ top: 8, right: 6, left: -26, bottom: 0 }}>
                 <XAxis
@@ -560,6 +576,13 @@ export const StatsModal: React.FC<StatsModalProps> = ({
             </ResponsiveContainer>
           </div>
         </div>
+
+        {/* 30-Day Activity Heatmap (Recharts) fetching daily history from localStorage */}
+        <StreakVisualizer
+          lang={lang}
+          dateKey={resolvedDateKey}
+          refreshKey={stats.played + stats.won + stats.totalHintsUsed}
+        />
 
         <h3 className="text-xs font-semibold text-[#181a18] mb-2">{t.modals.checkDistribution}</h3>
         <div className="flex flex-col gap-1.5">
