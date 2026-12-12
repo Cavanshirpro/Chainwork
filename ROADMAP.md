@@ -1,5 +1,13 @@
 # Chainwork · roadmap
 
+## Proposed delivery order
+
+Use the linked checks to identify gaps first. If the current implementation already passes, record the evidence and skip the change. These proposals carry no release commitment.
+
+1. Validate curated and alternative chains per language. [Checks 1.1 and 1.2](ARCHITECTURE.md#L15-L27)
+2. Reconcile daily completion with the 30-day heatmap and practice isolation. [Checks 2.1 and 2.2](ARCHITECTURE.md#L29-L41)
+3. Qualify Arabic tile direction and spoiler-free output across locales. [Checks 3.1 and 3.2](ARCHITECTURE.md#L43-L55)
+
 ## Verification plan
 
 Baseline `5355be75c2`. Read the [architecture preamble](ARCHITECTURE.md#system-boundary) and [agent rules](AGENTS.md). These proposed checks track evidence separately from feature delivery. Existing release plans and policies retain their priority.
